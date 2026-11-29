@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=1920, user-scalable=no">
+    <title>Tizen2.4 Media Player</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <object id="av-player" type="application/avplayer"></object>
+
+    <div id="bg-slabs">
+        <div id="bg-top" class="bg-slab"></div>
+        <div id="bg-bottom" class="bg-slab"></div>
+        <div id="bg-left" class="bg-slab"></div>
+        <div id="bg-right" class="bg-slab"></div>
+    </div>
+
+    <div id="browser-screen">
+        <div id="header">
+            <div id="title-wrap">
+                <span id="app-title">Tizen2.4 Media Player</span>
+                <span id="app-version"></span>
+            </div>
+            <div id="current-path">Поиск USB-диска...</div>
+            <div id="header-actions"></div>
+        </div>
+
+        <div id="file-list"></div>
+        <div id="empty-msg"></div>
+
+        <div id="preview-pane">
+            <div id="preview-window">
+                <div id="preview-placeholder"></div>
+                <div id="preview-img-wrap"><img id="preview-img" alt=""></div>
+                <div id="preview-badge"></div>
+            </div>
+            <div id="preview-info">
+                <div id="preview-name"></div>
+                <div id="preview-meta"></div>
+                <div id="preview-resume-wrap">
+                    <div id="preview-resume-bar"><div id="preview-resume-fill"></div></div>
+                    <div id="preview-resume-text"></div>
+                </div>
+                <div id="preview-hint"></div>
+            </div>
+        </div>
+
+        <div id="status-bar">Готово</div>
+
+        <div id="browser-settings-modal">
+            <div id="bs-box">
+                <div id="bs-header">
+                    <span id="bs-title">Настройки Tizen2.4 Media Player</span>
+                    <span id="bs-version"></span>
+                </div>
+                <div id="bs-list"></div>
+                <div id="bs-footer">Вверх/Вниз: выбор &nbsp;|&nbsp; OK / Влево / Вправо: изменить &nbsp;|&nbsp; BACK: закрыть</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fullscreen Photo Viewer -->
+    <div id="photo-screen">
+        <div id="photo-stage">
+            <img id="photo-img" alt="">
+        </div>
+        <div id="photo-loading">Загрузка...</div>
+        <div id="photo-osd">
+            <div id="photo-name"></div>
+            <div id="photo-meta"></div>
+            <div id="photo-hint">◄ / ►: фото &nbsp;|&nbsp; OK: слайд-шоу &nbsp;|&nbsp; ▲ / ▼: поворот &nbsp;|&nbsp; INFO: инфо &nbsp;|&nbsp; BACK: выход</div>
+        </div>
+    </div>
+
+    <!-- Audio-only backdrop while playing music via AVPlay -->
+    <div id="audio-backdrop">
+        <div id="audio-art"></div>
+        <div id="audio-big-title"></div>
+        <div id="audio-big-sub"></div>
+    </div>
+
+    <div id="subtitle-box"></div>
+
+    <div id="player-osd">
+        <div id="segments-row"></div>
+
+        <div id="settings-popup">
+            <div id="settings-title"><span id="ps-title-text">Настройки</span> <span id="ps-version"></span></div>
+            <div id="settings-list"></div>
+        </div>
+
+        <div id="bottom-bar">
+            <div id="timeline-row">
+                <div id="state-icon"></div>
+                <div id="time-current">00:00:00</div>
+                <div id="progress-track">
+                    <div id="progress-ticks"></div>
+                    <div id="progress-fill"></div>
+                    <div id="progress-knob"></div>
+                    <div id="scrub-bubble">00:00:00</div>
+                </div>
+                <div id="time-total">00:00:00</div>
+            </div>
+
+            <div id="controls-row">
+                <div id="meta-col">
+                    <div id="video-title"></div>
+                    <div id="video-submeta"></div>
+                </div>
+
+                <div id="center-btns"></div>
+                <div id="aux-btns"></div>
+                <div id="right-btns"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast"></div>
+
+    <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
+    <script type="text/javascript" src="js/app.js"></script>
+</body>
+</html>

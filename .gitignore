@@ -1,0 +1,14 @@
+# Build artifacts & local Tizen signing outputs
+artifacts/
+app/.manifest.tmp
+app/.delta.lst
+app/author-signature.xml
+app/signature1.xml
+*.wgt
+*.p12
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
