@@ -43,6 +43,7 @@ Lightweight local USB media player for Samsung Smart TVs running **Tizen 2.4** (
 | Playback engine | Samsung `webapis.avplay` (hardware video/audio) + `<img>` photo viewer |
 | Media source | Local USB drives (with hybrid `tizen.filesystem` + `tizen.content` support for `>2 GB` files) |
 | Interface language | English and Russian (auto-detected, switchable in Settings) |
+| License | MIT; see [LICENSE](LICENSE) |
 | Release | [Download the installation package](https://github.com/numbereleven-a/Tizen2.4-Media-Player/releases/latest) |
 
 ## Install
