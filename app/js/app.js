@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    var APP_VERSION = '0.9.2';
+    var APP_VERSION = '0.9.3';
 
     var KEY = {
         LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -147,6 +147,7 @@
             dirReadErr: 'Не удалось прочитать папку',
             dirPartialLog: 'Список может быть неполным: ',
             dirPartialToast: 'Не все данные папки удалось прочитать',
+            noUsbDrives: 'USB-накопители не найдены. Подключите флешку и нажмите КРАСНУЮ кнопку.',
             noFilesFilter: 'Нет файлов по выбранному фильтру',
             fromPrefix: 'с ',
             video: 'Видео',
@@ -268,6 +269,7 @@
             dirReadErr: 'Failed to read folder',
             dirPartialLog: 'Listing may be incomplete: ',
             dirPartialToast: 'Some folder entries could not be read',
+            noUsbDrives: 'No USB drives found. Connect a USB drive and press RED to rescan.',
             noFilesFilter: 'No files for selected filter',
             fromPrefix: 'at ',
             video: 'Video',
@@ -348,6 +350,10 @@
     var CONTENT_FIND_TIMEOUT_MS = 2000;
     var CONTENT_FIND_LARGE_TIMEOUT_MS = 4500;
     var FS_LIST_TIMEOUT_MS = 6000;
+    var CONTENT_DIRS_TIMEOUT_MS = 4000;
+    var SCAN_TIMEOUT_MS = 6000;
+    var SEEK_TIMEOUT_MS = 5000;
+    var RESUME_SAVE_INTERVAL_MS = 10000;
     var RESUME_KEY = 'tzn24mp_resume_v1';
     var PREFS_KEY = 'tzn24mp_prefs_v1';
     var MAX_RESUME_ENTRIES = 200;
@@ -420,7 +426,7 @@
     var subtitleTimer = null;
     var lastOsdAutoHideTime = 0;
     var suppressBufferingOsdUntil = 0;
-    var resumeSaveTick = 0;
+    var lastResumeSaveAt = 0;
     var resumeMapCache = null;
 
     function validId(arr, val, fallback) {
@@ -506,6 +512,7 @@
     var photoGen = 0;
     var photoOsdTimer = null;
     var slideshowTimer = null;
+    var slideshowActive = false;
 
     // AVPlay player state
     var playerState = 'idle';
@@ -526,6 +533,7 @@
     var scrubTimer = null;
     var scrubStreak = 0;
     var lastScrubKeyTime = 0;
+    var lastScrubDir = 0;
     var playerSeekSeq = 0;
     var avSeekInFlight = false;
     var pendingAvClose = false;
@@ -827,20 +835,33 @@
             done();
             return;
         }
+        var settled = false;
+        var timer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            done();
+        }, CONTENT_DIRS_TIMEOUT_MS);
+        function finish() {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            done();
+        }
         try {
             tizen.content.getDirectories(function (dirs) {
+                if (settled) return;
                 for (var i = 0; i < dirs.length; i++) {
                     var u = normUri(dirs[i].directoryURI);
                     if (u) contentDirMap[u] = dirs[i].id;
                 }
                 contentDirsReady = true;
                 probe.contentDirCount = dirs.length;
-                done();
+                finish();
             }, function () {
-                done();
+                finish();
             });
         } catch (e) {
-            done();
+            finish();
         }
     }
 
@@ -936,20 +957,20 @@
         setBackdropHole(null);
         setClass(el.previewWindow, 'live-hole', false);
         setClass(el.previewWindow, 'img-ready', false);
-        if (el.previewImg) { el.previewImg.onload = null; el.previewImg.onerror = null; el.previewImg.src = ''; }
+        if (el.previewImg) { el.previewImg.onload = null; el.previewImg.onerror = null; el.previewImg.removeAttribute('src'); }
 
         var liveCards = el.fileList ? el.fileList.getElementsByClassName('preview-live') : [];
         for (var i = liveCards.length - 1; i >= 0; i--) setClass(liveCards[i], 'preview-live', false);
         if (activeTileImg) {
             activeTileImg.onload = null;
             activeTileImg.onerror = null;
-            activeTileImg.src = '';
+            activeTileImg.removeAttribute('src');
             activeTileImg = null;
         }
         var imgCards = el.fileList ? el.fileList.getElementsByClassName('img-live') : [];
         for (var j = imgCards.length - 1; j >= 0; j--) {
             var im = imgCards[j].getElementsByTagName('img')[0];
-            if (im) { im.onload = null; im.onerror = null; im.src = ''; }
+            if (im) { im.onload = null; im.onerror = null; im.removeAttribute('src'); }
             setClass(imgCards[j], 'img-live', false);
         }
 
@@ -1136,21 +1157,22 @@
     function seekBeforePlay(p, target, done) {
         var settled = false;
         var callbackReceived = false;
+        var seq = ++playerSeekSeq;
         avSeekInFlight = true;
         var timer = setTimeout(function () {
             if (settled) return;
             settled = true;
-            avSeekInFlight = false;
+            if (seq === playerSeekSeq) avSeekInFlight = false;
             if (flushDeferredAvLifecycle()) return;
             done(false);
         }, 3000);
         var finish = function (ok) {
             callbackReceived = true;
-            clearTimeout(timer);
-            avSeekInFlight = false;
-            if (flushDeferredAvLifecycle()) return;
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
+            if (seq === playerSeekSeq) avSeekInFlight = false;
+            if (flushDeferredAvLifecycle()) return;
             done(ok);
         };
         try {
@@ -1273,7 +1295,10 @@
             return isNaN(t) ? 0 : t;
         }
         function sizeKey(x) {
-            return x.isLargeFile ? (2147483648 + (x.size || 0)) : (x.size || 0);
+            var s = x.size || 0;
+            if (!x.isLargeFile) return s;
+            if (s < 0) return s >>> 0;
+            return 2147483648 + s;
         }
 
         if (sortMode === 'name-desc') {
@@ -1333,6 +1358,7 @@
         rootItems = [];
         navStack = [];
         currentItems = [];
+        previewMetaCache = {};
         el.currentPath.textContent = tr('searchingUsb');
 
         if (!probe.hasFilesystem) {
@@ -1344,17 +1370,37 @@
         scanningStorages = true;
         renderBrowser();
         loadContentDirectoryMap(function () {
+            var resolvedStarted = false;
+            var listTimer = null;
             function resolveNames(names) {
+                if (resolvedStarted) return;
+                resolvedStarted = true;
+                if (listTimer) { clearTimeout(listTimer); listTimer = null; }
                 var unique = [], seen = {};
                 for (var i = 0; i < names.length; i++) {
                     if (names[i] && !seen[names[i]]) { seen[names[i]] = 1; unique.push(names[i]); }
                 }
                 if (!unique.length) { renderRoots(); return; }
                 var pending = unique.length;
+                var rootsDone = false;
+                var resolveTimer = setTimeout(function () {
+                    if (rootsDone) return;
+                    rootsDone = true;
+                    renderRoots();
+                }, SCAN_TIMEOUT_MS);
+                function onOneDone() {
+                    if (rootsDone) return;
+                    if (--pending <= 0) {
+                        rootsDone = true;
+                        clearTimeout(resolveTimer);
+                        renderRoots();
+                    }
+                }
                 for (var j = 0; j < unique.length; j++) {
                     (function (label) {
                         try {
                             tizen.filesystem.resolve(label, function (dir) {
+                                if (rootsDone) return;
                                 var uri = attempt(function () { return dir.toURI(); }) || '';
                                 rootItems.push({
                                     kind: 'drive',
@@ -1364,13 +1410,17 @@
                                     uri: uri,
                                     dir: dir
                                 });
-                                if (--pending === 0) renderRoots();
-                            }, function () { if (--pending === 0) renderRoots(); }, 'r');
-                        } catch (ex) { if (--pending === 0) renderRoots(); }
+                                onOneDone();
+                            }, onOneDone, 'r');
+                        } catch (ex) { onOneDone(); }
                     })(unique[j]);
                 }
             }
 
+            listTimer = setTimeout(function () {
+                listTimer = null;
+                resolveNames(STATIC_ROOTS);
+            }, SCAN_TIMEOUT_MS);
             try {
                 tizen.filesystem.listStorages(function (storages) {
                     var externalNames = [];
@@ -1424,6 +1474,7 @@
         var fsSettled = false;
         var contentSettled = !contentDirId;
         var contentTimedOut = false;
+        var contentHadMorePages = false;
         var readError = '';
         var fsTimer = null;
         var contentTimer = null;
@@ -1442,13 +1493,14 @@
                 byName[key] = entry;
                 allFiles.push(entry);
             } else {
-                // Merge richer metadata: prefer filesystem exact size (<2GB) and mtime, content duration/resolution
-                if (entry.fromFs && entry.size > 0) {
-                    prev.size = entry.size;
-                    prev.isLargeFile = false;
+                // Merge richer metadata: prefer filesystem exact size (<2GB), URI and mtime; content duration/resolution
+                if (entry.fromFs) {
                     prev.fromFs = true;
+                    prev.isLargeFile = false;
+                    if (entry.size > 0) prev.size = entry.size;
+                    if (entry.uri) prev.uri = entry.uri;
+                    if (entry.modified) prev.modified = entry.modified;
                 }
-                if (entry.fromFs && entry.modified) prev.modified = entry.modified;
                 if (entry.durationMs && !prev.durationMs) prev.durationMs = entry.durationMs;
                 if (entry.width && !prev.width) { prev.width = entry.width; prev.height = entry.height; }
                 if (entry.modified && !prev.modified) prev.modified = entry.modified;
@@ -1511,7 +1563,7 @@
             focusIdx = showUp ? 1 : 0;
             topRow = 0;
             rebuildCurrentFolderView();
-            if (readError && (!contentTimedOut || !fsSucceeded || fsHadBrokenEntry)) {
+            if (readError && (!contentTimedOut || !fsSucceeded || fsHadBrokenEntry || contentHadMorePages)) {
                 logDiag(tr('dirPartialLog') + readError);
                 showToast(tr('dirPartialToast'));
             }
@@ -1619,8 +1671,12 @@
                             modified: c.modifiedDate || null
                         });
                     }
-                    if (citems.length === pageSize) readContentPage(offset + citems.length);
-                    else finish('content');
+                    if (citems.length === pageSize) {
+                        contentHadMorePages = true;
+                        readContentPage(offset + citems.length);
+                    } else {
+                        finish('content');
+                    }
                 }, function (err) { finish('content', err); }, contentDirId, null, null, pageSize, offset);
             } catch (e) {
                 finish('content', e);
@@ -1723,7 +1779,9 @@
             renderedZone = '';
             el.emptyMsg.textContent = scanningStorages
                 ? tr('searchingUsb')
-                : (tr('noFilesFilter') + ' («' + findLabel(MEDIA_FILTERS, mediaFilter) + '»).');
+                : (!navStack.length
+                    ? tr('noUsbDrives')
+                    : (tr('noFilesFilter') + ' («' + findLabel(MEDIA_FILTERS, mediaFilter) + '»).'));
             el.emptyMsg.style.display = 'block';
             schedulePreviewForFocused(!!deferAvClose);
             return;
@@ -2029,12 +2087,22 @@
         if (item.width && item.height) parts.push(item.width + '×' + item.height);
         var dt = formatDate(item.modified);
         if (dt) parts.push(dt);
-        if (slideshowTimer) parts.push(tr('slideshowOn'));
+        if (slideshowActive) parts.push(tr('slideshowOn'));
         el.photoMeta.textContent = parts.join('  |  ');
+    }
+
+    function scheduleNextSlideshowTick() {
+        if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null; }
+        if (!slideshowActive || mode !== 'photo' || photoList.length < 2) return;
+        slideshowTimer = setTimeout(function () {
+            slideshowTimer = null;
+            if (slideshowActive && mode === 'photo') showPhotoAt(photoIdx + 1);
+        }, SLIDESHOW_MS);
     }
 
     function showPhotoAt(idx) {
         if (!photoList.length) return;
+        if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null; }
         photoIdx = (idx + photoList.length) % photoList.length;
         photoRot = 0;
         applyPhotoTransform();
@@ -2055,6 +2123,7 @@
                 item.height = el.photoImg.naturalHeight;
                 updatePhotoMeta();
             }
+            scheduleNextSlideshowTick();
         }
 
         el.photoImg.onload = onPhotoLoaded;
@@ -2063,6 +2132,7 @@
             handled = true;
             el.photoLoading.style.display = 'none';
             showToast(tr('photoLoadErr'));
+            scheduleNextSlideshowTick();
         };
         el.photoImg.src = item.uri;
         if (el.photoImg.complete && el.photoImg.naturalWidth > 0) onPhotoLoaded();
@@ -2070,14 +2140,14 @@
     }
 
     function toggleSlideshow() {
-        if (slideshowTimer) {
-            clearInterval(slideshowTimer);
-            slideshowTimer = null;
+        if (slideshowActive) {
+            slideshowActive = false;
+            if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null; }
             showToast(tr('slideshowOff'), 1600);
         } else {
-            slideshowTimer = setInterval(function () {
-                if (mode === 'photo') showPhotoAt(photoIdx + 1);
-            }, SLIDESHOW_MS);
+            if (photoList.length < 2) return;
+            slideshowActive = true;
+            if (el.photoLoading.style.display === 'none') scheduleNextSlideshowTick();
             showToast(tr('slideshowEvery5s'), 1800);
         }
         updatePhotoMeta();
@@ -2086,12 +2156,13 @@
 
     function closePhotoViewer() {
         photoGen++;
-        if (slideshowTimer) { clearInterval(slideshowTimer); slideshowTimer = null; }
+        slideshowActive = false;
+        if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null; }
         if (photoOsdTimer) { clearTimeout(photoOsdTimer); photoOsdTimer = null; }
         el.photoLoading.style.display = 'none';
         el.photoImg.onload = null;
         el.photoImg.onerror = null;
-        el.photoImg.src = '';
+        el.photoImg.removeAttribute('src');
         setClass(document.body, 'photo-osd-on', false);
         setClass(document.body, 'photo-mode', false);
         mode = 'browser';
@@ -2161,6 +2232,14 @@
         startMediaItem(playlist[playlistIdx]);
     }
 
+    function clearSubtitleBox() {
+        if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+        if (el.subtitleBox) {
+            el.subtitleBox.style.display = 'none';
+            el.subtitleBox.textContent = '';
+        }
+    }
+
     function startMediaItem(item, opts) {
         var p = av();
         if (!p) { showToast(tr('avplayUnavailable')); return; }
@@ -2188,13 +2267,12 @@
         barFocus = PLAY_BTN_IDX;
         lastOsdAutoHideTime = 0;
         suppressBufferingOsdUntil = 0;
+        lastResumeSaveAt = Date.now();
         pendingSeekAction = null;
         pendingSeekKeepHidden = false;
         pendingQueuedSeek = null;
-        if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+        clearSubtitleBox();
         setClass(document.body, 'settings-open', false);
-        el.subtitleBox.style.display = 'none';
-        el.subtitleBox.textContent = '';
 
         var isAudio = (item.kind === 'audio');
         setClass(document.body, 'audio-playing', isAudio);
@@ -2320,12 +2398,12 @@
             var t = total[i];
             var extra = {};
             try { extra = JSON.parse(t.extra_info || '{}'); } catch (e) {}
-            var lang = extra.language || extra.track_lang || ('#' + t.index);
+            var trackLang = extra.language || extra.track_lang || ('#' + t.index);
             if (t.type === 'AUDIO') {
                 if (t.index === curAudio) audioIdx = audioTracks.length;
-                audioTracks.push({ index: t.index, label: lang });
+                audioTracks.push({ index: t.index, label: trackLang });
             } else if (t.type === 'TEXT' || t.type === 'SUBTITLE') {
-                subTracks.push({ index: t.index, type: t.type, label: lang });
+                subTracks.push({ index: t.index, type: t.type, label: trackLang });
             }
         }
         if (audioIdx < 0 && audioTracks.length) audioIdx = 0;
@@ -2356,18 +2434,19 @@
                     if (isOsdVisible()) renderSegments();
                 }
             }
-            resumeSaveTick++;
-            if (resumeSaveTick >= 10 && !avSeekInFlight && currentFile && currentFile.kind === 'video') {
-                resumeSaveTick = 0;
-                saveResume(currentFile, positionMs, durationMs);
+            if (!avSeekInFlight && currentFile && currentFile.kind === 'video') {
+                var now = Date.now();
+                if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
+                    lastResumeSaveAt = now;
+                    saveResume(currentFile, positionMs, durationMs);
+                }
             }
             if (isOsdVisible() && !scrubbing && !avSeekInFlight) updateTimelineAndDeltas();
         },
         onsubtitlechange: function (duration, text) {
             if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
             if (subIdx < 0 || !text) {
-                el.subtitleBox.style.display = 'none';
-                el.subtitleBox.textContent = '';
+                clearSubtitleBox();
                 return;
             }
             var clean = String(text)
@@ -2426,9 +2505,10 @@
         requestAvClose();
         avPreviewActive = false;
         if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
-        if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+        clearSubtitleBox();
         lastOsdAutoHideTime = 0;
         suppressBufferingOsdUntil = 0;
+        lastResumeSaveAt = 0;
         pendingSeekAction = null;
         pendingSeekKeepHidden = false;
         pendingQueuedSeek = null;
@@ -2442,15 +2522,18 @@
         setClass(document.body, 'osd-visible', false);
         setClass(document.body, 'playing', false);
         setClass(document.body, 'audio-playing', false);
-        el.subtitleBox.style.display = 'none';
-        el.subtitleBox.textContent = '';
         setScreenSaver(true);
         if (lastPlayedName) {
             for (var i = 0; i < currentItems.length; i++) {
                 if (currentItems[i].name === lastPlayedName) { focusIdx = i; break; }
             }
         }
-        renderBrowser();
+        if (navStack.length) {
+            rebuildCurrentFolderView(true);
+        } else {
+            el.currentPath.textContent = tr('usbDrives') + ' (' + currentItems.length + ')';
+            renderBrowser();
+        }
         if (toastMsg) showToast(toastMsg, 2600);
     }
 
@@ -2555,6 +2638,7 @@
 
         var prevPos = positionMs;
         positionMs = t;
+        clearSubtitleBox();
         var gen = playerGeneration;
         var seq = ++playerSeekSeq;
         avSeekInFlight = true;
@@ -2563,10 +2647,12 @@
         pendingQueuedSeek = null;
 
         var settled = false;
+        var seekTimer = null;
         var finishSeek = function (ok) {
             if (settled) return;
             settled = true;
-            avSeekInFlight = false;
+            if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+            if (seq === playerSeekSeq) avSeekInFlight = false;
             if (flushDeferredAvLifecycle()) return;
             if (gen !== playerGeneration || seq !== playerSeekSeq || mode !== 'player') return;
             if (!ok) {
@@ -2594,6 +2680,10 @@
                 showOsd(playerState === 'paused' || (currentFile && currentFile.kind === 'audio'));
             }
         };
+        seekTimer = setTimeout(function () {
+            seekTimer = null;
+            finishSeek(false);
+        }, SEEK_TIMEOUT_MS);
         try {
             p.seekTo(t, function () { finishSeek(true); }, function () { finishSeek(false); });
         } catch (e) {
@@ -2611,6 +2701,7 @@
         if (scrubTimer) { clearTimeout(scrubTimer); scrubTimer = null; }
         scrubbing = false;
         scrubStreak = 0;
+        lastScrubDir = 0;
         setClass(el.timelineRow, 'scrubbing', false);
     }
 
@@ -2624,9 +2715,10 @@
     function nudgeTimelineScrub(dir) {
         if (playerState === 'opening' || durationMs <= 0) return;
         var now = Date.now();
-        if (now - lastScrubKeyTime < 420) scrubStreak++;
+        if (now - lastScrubKeyTime < 420 && dir === lastScrubDir) scrubStreak++;
         else scrubStreak = 0;
         lastScrubKeyTime = now;
+        lastScrubDir = dir;
 
         var base = LINE_STEPS[lineStepIdx].ms;
         var mult = scrubStreak >= 12 ? 6 : (scrubStreak >= 5 ? 3 : 1);
@@ -2679,7 +2771,8 @@
 
     function cycleAudio(dir) {
         var p = av();
-        if (!p || audioTracks.length < 2) { showToast(tr('audioTracksCount') + audioTracks.length); return; }
+        if (!p || playerState === 'opening' || avSeekInFlight) return;
+        if (audioTracks.length < 2) { showToast(tr('audioTracksCount') + audioTracks.length); return; }
         var nextIdx = (audioIdx + (dir || 1) + audioTracks.length) % audioTracks.length;
         var track = audioTracks[nextIdx];
         var wasPaused = (playerState === 'paused');
@@ -2691,22 +2784,21 @@
         } catch (e) {
             showToast(tr('audioErr') + e.message);
         } finally {
-            if (wasPaused) attempt(function () { p.pause(); });
+            if (wasPaused) applyAvPlayPause(p, 'pause');
         }
-        renderSettingsPopup();
+        renderOsd();
     }
 
     function cycleSubtitles(dir) {
         var p = av();
-        if (!p || !subTracks.length) { showToast(tr('noSubtitles')); return; }
+        if (!p || playerState === 'opening' || avSeekInFlight) return;
+        if (!subTracks.length) { showToast(tr('noSubtitles')); return; }
         var total = subTracks.length + 1;
         var nextIdx = ((subIdx + 1 + (dir || 1) + total) % total) - 1;
         if (nextIdx < 0) {
-            if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+            clearSubtitleBox();
             attempt(function () { p.setSilentSubtitle(true); });
             subIdx = -1;
-            el.subtitleBox.style.display = 'none';
-            el.subtitleBox.textContent = '';
             showToast(tr('subsOff'));
         } else {
             var track = subTracks[nextIdx];
@@ -2714,9 +2806,7 @@
                 p.setSelectTrack(track.type, track.index);
                 attempt(function () { p.setSilentSubtitle(false); });
                 subIdx = nextIdx;
-                if (subtitleTimer) { clearTimeout(subtitleTimer); subtitleTimer = null; }
-                el.subtitleBox.style.display = 'none';
-                el.subtitleBox.textContent = '';
+                clearSubtitleBox();
                 showToast(tr('subsPrefix') + (subIdx + 1) + '/' + subTracks.length + ' (' + track.label + ')');
             } catch (e) {
                 showToast(tr('subsErr') + e.message);
@@ -2830,7 +2920,7 @@
         if (id === 'restart') return tr('btnRestart');
         if (id === 'prev') return isAudio ? tr('btnPrevAudio') : tr('btnPrevVideo');
         if (id === 'rew') return tr('btnRew') + pickLabel(SEEK_STEPS[seekStepIdx]);
-        if (id === 'play') return (playerState === 'paused') ? tr('btnPlay') : tr('btnPause');
+        if (id === 'play') return isEffectivePaused() ? tr('btnPlay') : tr('btnPause');
         if (id === 'ff') return tr('btnFf') + pickLabel(SEEK_STEPS[seekStepIdx]);
         if (id === 'next') return isAudio ? tr('btnNextAudio') : tr('btnNextVideo');
         if (id === 'repeat') return tr('repeatPrefix') + findLabel(REPEAT_MODES, repeatMode);
@@ -2851,7 +2941,7 @@
 
             if (b.id === 'prev') btn.innerHTML = SVG.prev;
             else if (b.id === 'rew') btn.innerHTML = SVG.rew;
-            else if (b.id === 'play') btn.innerHTML = (playerState === 'paused') ? SVG.play : SVG.pause;
+            else if (b.id === 'play') btn.innerHTML = isEffectivePaused() ? SVG.play : SVG.pause;
             else if (b.id === 'ff') btn.innerHTML = SVG.ff;
             else if (b.id === 'next') btn.innerHTML = SVG.next;
             else if (b.id === 'restart') {
@@ -2926,7 +3016,7 @@
     }
 
     function renderOsd() {
-        el.stateIcon.innerHTML = (playerState === 'paused') ? SVG.miniPause : SVG.miniPlay;
+        el.stateIcon.innerHTML = isEffectivePaused() ? SVG.miniPause : SVG.miniPlay;
         el.videoTitle.textContent = currentFile ? currentFile.name : '';
         el.videoSubmeta.textContent = playerState === 'opening' ? tr('openingFile') :
                                       playerState === 'buffering' ? tr('buffering') :
@@ -3144,7 +3234,13 @@
         if (code === KEY.BACK) {
             if (scrubbing) {
                 cancelPendingScrub();
-                hideOsd(false);
+                if (currentFile && currentFile.kind === 'audio') {
+                    osdArea = 'bar';
+                    barFocus = PLAY_BTN_IDX;
+                    showOsd(true);
+                } else {
+                    hideOsd(false);
+                }
                 return;
             }
             if (isOsdVisible() && !(currentFile && currentFile.kind === 'audio')) {
