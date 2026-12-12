@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    var APP_VERSION = '0.9.3';
+    var APP_VERSION = '0.9.6';
 
     var KEY = {
         LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -96,6 +96,10 @@
         ru: {
             ready: 'Готово',
             bsTitle: 'Настройки Tizen2.4 Media Player',
+            about: 'О приложении / Поддержать',
+            aboutHint: 'Отсканируйте QR-код, чтобы открыть проект или поддержать разработку.',
+            aboutNetwork: 'Сеть TON (The Open Network)',
+            aboutClose: 'OK или BACK — вернуться в настройки',
             bsFooter: 'Вверх/Вниз: выбор  |  OK / Влево / Вправо: изменить  |  BACK: закрыть',
             loading: 'Загрузка...',
             photoHint: '◄ / ►: фото  |  OK: слайд-шоу  |  ▲ / ▼: поворот  |  INFO: инфо  |  BACK: выход',
@@ -163,7 +167,25 @@
             bsSeekStep: 'Шаг кнопок ◄◄ / ►►',
             bsRepeat: 'Повтор по умолчанию',
             bsAspect: 'Экран по умолчанию',
+            bsDiagLog: 'Логирование ошибок',
+            bsViewLog: 'Лог ошибок',
+            bsViewLogVal: 'Открыть',
             bsClearRes: 'Очистить позиции просмотра',
+            onLabel: 'Вкл',
+            offLabel: 'Выкл',
+            diagLogOnToast: 'Логирование: ВКЛ (localStorage OK)',
+            diagLogOffToast: 'Логирование: выкл',
+            diagLogWriteErr: 'Ошибка записи лога в localStorage',
+            diagPrefsErr: 'Не удалось сохранить настройку логирования',
+            lvClearErr: 'Не удалось очистить лог ошибок',
+            lvReadErr: 'Не удалось прочитать лог ошибок',
+            lvTitle: 'Лог ошибок',
+            lvFooter: 'Вверх/Вниз: прокрутка  |  Влево/Вправо: начало/конец  |  КРАСНАЯ: очистить  |  BACK: закрыть',
+            lvEmpty: 'Лог пуст. Включите «Логирование ошибок» в настройках.',
+            lvCleared: 'Лог ошибок очищен',
+            lvEntries: 'записей',
+            lvStorageOk: 'localStorage OK',
+            lvStorageErr: 'ошибка localStorage',
             stretch: 'Растянуть',
             auto: 'Авто',
             resumeCleared: 'История позиций очищена',
@@ -208,6 +230,7 @@
             psLineStep: 'Шаг на линии (◄/►)',
             psSeekStep: 'Шаг ◄◄ / ►►',
             psLang: 'Язык',
+            psDiagLog: 'Логирование',
             psExit: 'Список файлов',
             openingFile: 'Открытие файла...',
             buffering: 'Буферизация...',
@@ -218,6 +241,10 @@
         en: {
             ready: 'Ready',
             bsTitle: 'Tizen2.4 Media Player Settings',
+            about: 'About / Donate',
+            aboutHint: 'Scan a QR code to visit the project or support development.',
+            aboutNetwork: 'TON network (The Open Network)',
+            aboutClose: 'OK or BACK to return to settings',
             bsFooter: 'Up/Down: select  |  OK / Left / Right: change  |  BACK: close',
             loading: 'Loading...',
             photoHint: '◄ / ►: photo  |  OK: slideshow  |  ▲ / ▼: rotate  |  INFO: info  |  BACK: exit',
@@ -285,7 +312,25 @@
             bsSeekStep: '◄◄ / ►► button step',
             bsRepeat: 'Default repeat',
             bsAspect: 'Default aspect ratio',
+            bsDiagLog: 'Error logging',
+            bsViewLog: 'Error log',
+            bsViewLogVal: 'Open',
             bsClearRes: 'Clear resume history',
+            onLabel: 'On',
+            offLabel: 'Off',
+            diagLogOnToast: 'Error logging: ON (localStorage OK)',
+            diagLogOffToast: 'Error logging: off',
+            diagLogWriteErr: 'Failed to write log to localStorage',
+            diagPrefsErr: 'Could not save the logging setting',
+            lvClearErr: 'Could not clear the error log',
+            lvReadErr: 'Could not read the error log',
+            lvTitle: 'Error log',
+            lvFooter: 'Up/Down: scroll  |  Left/Right: top/bottom  |  RED: clear  |  BACK: close',
+            lvEmpty: 'Log is empty. Enable "Error logging" in Settings.',
+            lvCleared: 'Error log cleared',
+            lvEntries: 'entries',
+            lvStorageOk: 'localStorage OK',
+            lvStorageErr: 'localStorage error',
             stretch: 'Stretch',
             auto: 'Auto',
             resumeCleared: 'Resume history cleared',
@@ -330,6 +375,7 @@
             psLineStep: 'Timeline step (◄/►)',
             psSeekStep: '◄◄ / ►► step',
             psLang: 'Language',
+            psDiagLog: 'Error logging',
             psExit: 'File list',
             openingFile: 'Opening file...',
             buffering: 'Buffering...',
@@ -356,7 +402,12 @@
     var RESUME_SAVE_INTERVAL_MS = 10000;
     var RESUME_KEY = 'tzn24mp_resume_v1';
     var PREFS_KEY = 'tzn24mp_prefs_v1';
+    var DIAG_LOG_KEY = 'tzn24mp_diag_log_v1';
     var MAX_RESUME_ENTRIES = 200;
+    var DIAG_FLUSH_DELAY_MS = 4000;
+    var DIAG_HEARTBEAT_MS = 300000;
+    var MAX_DIAG_ENTRIES = 300;
+    var MAX_DIAG_CHARS = 65536;
 
     var SVG = {
         folderSm: '<svg width="30" height="26" viewBox="0 0 30 26"><path d="M2 5c0-1.6 1.3-3 3-3h7l3 3h10c1.7 0 3 1.3 3 3v13c0 1.7-1.3 3-3 3H5c-1.7 0-3-1.3-3-3V5z" fill="#f0ba4d"/><path d="M2 9h26v12c0 1.7-1.3 3-3 3H5c-1.7 0-3-1.3-3-3V9z" fill="#ffd26e"/></svg>',
@@ -416,7 +467,11 @@
         contentDirCount: 0,
         lastDirStats: null,
         previewStatus: 'idle',
-        logs: []
+        logs: [],
+        diagLogEnabled: false,
+        diagLogStorageOk: null,
+        diagLogCount: 0,
+        diagLogLastError: ''
     };
     window.__usbProbe = probe;
 
@@ -457,6 +512,14 @@
     var seekStepIdx = clampIdx(SEEK_STEPS, prefs.seekStepIdx, 1);
     var repeatMode  = validId(REPEAT_MODES, prefs.repeatMode, 'off');
     var fullScreen  = !!prefs.fullScreen;
+    var diagLogEnabled = !!prefs.diagLog;
+    probe.diagLogEnabled = diagLogEnabled;
+
+    var diagLogEntries = [];
+    var diagLogLoaded = false;
+    var diagLogDirty = false;
+    var diagLogFlushTimer = null;
+    var lastDiagHeartbeatAt = 0;
 
     function tr(key) {
         var dict = I18N[lang] || I18N.en;
@@ -476,7 +539,7 @@
 
     // Browser state
     var mode = 'browser';         // 'browser' | 'player' | 'photo'
-    var browserZone = 'list';     // 'list' | 'header' | 'settings'
+    var browserZone = 'list';     // 'list' | 'header' | 'settings' | 'about' | 'logview'
     var headerFocus = 2;          // 0..3
     var bsFocus = 0;
     var rootItems = [];
@@ -570,6 +633,184 @@
         if (el.statusBar) el.statusBar.textContent = line;
         try { console.log('[Tizen24MP] ' + line); } catch (e) {}
     }
+
+    function formatDiagTimestamp(d) {
+        return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+            ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+    }
+
+    function errText(err) {
+        if (err === undefined || err === null) return '';
+        var s = '';
+        if (typeof err === 'string') {
+            s = err;
+        } else if (typeof err === 'object') {
+            if (err.name && err.message) s = err.name + ': ' + err.message;
+            else if (err.message) s = String(err.message);
+            else if (err.name) s = String(err.name);
+            else {
+                try { s = JSON.stringify(err); } catch (e) { s = String(err); }
+            }
+        } else {
+            s = String(err);
+        }
+        s = s.replace(/[\r\n\t]+/g, ' ');
+        return s.length > 240 ? (s.slice(0, 237) + '...') : s;
+    }
+
+    function trimDiagLogEntries(entries) {
+        while (entries.length > MAX_DIAG_ENTRIES) entries.shift();
+        var total = 2;
+        for (var i = 0; i < entries.length; i++) total += entries[i].length + 4;
+        while (entries.length > 1 && total > MAX_DIAG_CHARS) {
+            var dropped = entries.shift();
+            total -= (dropped.length + 4);
+        }
+    }
+
+    function diagStorageError(err) {
+        probe.diagLogStorageOk = false;
+        probe.diagLogLastError = errText(err);
+        return false;
+    }
+
+    function loadDiagLogEntries() {
+        if (diagLogLoaded) return diagLogEntries;
+        try {
+            var raw = localStorage.getItem(DIAG_LOG_KEY);
+            if (raw !== null) {
+                var parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) throw new Error('Invalid log format');
+                // Keep events collected while storage was unavailable.
+                diagLogEntries = parsed.filter(function (line) {
+                    return typeof line === 'string';
+                }).concat(diagLogEntries);
+                trimDiagLogEntries(diagLogEntries);
+            }
+            diagLogLoaded = true;
+            probe.diagLogCount = diagLogEntries.length;
+            probe.diagLogStorageOk = true;
+            probe.diagLogLastError = '';
+        } catch (e) {
+            diagStorageError(e);
+        }
+        return diagLogEntries;
+    }
+
+    function flushDiagLog(verifyReadBack) {
+        if (diagLogFlushTimer) { clearTimeout(diagLogFlushTimer); diagLogFlushTimer = null; }
+        var entries = loadDiagLogEntries();
+        if (!diagLogLoaded) return false;
+        var json = JSON.stringify(entries);
+        try {
+            try {
+                localStorage.setItem(DIAG_LOG_KEY, json);
+            } catch (e) {
+                if (entries.length < 2 || (e.name !== 'QuotaExceededError' && e.code !== 22)) throw e;
+                entries = entries.slice(Math.ceil(entries.length / 2));
+                json = JSON.stringify(entries);
+                localStorage.setItem(DIAG_LOG_KEY, json);
+            }
+            if (verifyReadBack && localStorage.getItem(DIAG_LOG_KEY) !== json) {
+                return diagStorageError('readback mismatch');
+            }
+        } catch (err) {
+            return diagStorageError(err);
+        }
+        diagLogEntries = entries;
+        diagLogDirty = false;
+        probe.diagLogStorageOk = true;
+        probe.diagLogLastError = '';
+        probe.diagLogCount = entries.length;
+        return true;
+    }
+
+    function scheduleDiagLogFlush() {
+        if (diagLogFlushTimer) return;
+        diagLogFlushTimer = setTimeout(function () {
+            diagLogFlushTimer = null;
+            if (diagLogDirty) flushDiagLog(false);
+        }, DIAG_FLUSH_DELAY_MS);
+    }
+
+    function appendDiagLine(tag, msg, immediate) {
+        var clean = String(msg).replace(/[\r\n\t]+/g, ' ');
+        if (clean.length > 320) clean = clean.slice(0, 317) + '...';
+        var line = formatDiagTimestamp(new Date()) + ' [' + tag + '] ' + clean;
+        var entries = loadDiagLogEntries();
+        entries.push(line);
+        trimDiagLogEntries(entries);
+        probe.diagLogCount = entries.length;
+        diagLogDirty = true;
+        try { console.log('[Tizen24MP:DIAG] ' + line); } catch (e) {}
+        if (immediate) return flushDiagLog(false);
+        scheduleDiagLogFlush();
+        return true;
+    }
+
+    function recordDiag(tag, msg, immediate) {
+        if (!diagLogEnabled) return;
+        appendDiagLine(tag, msg, !!immediate);
+    }
+
+    function playContextStr() {
+        if (!diagLogEnabled) return '';
+        var p = av();
+        var avSt = p ? (attempt(function () { return p.getState(); }) || '?') : 'none';
+        var fname = currentFile ? currentFile.name : '';
+        return 'state=' + playerState + ' av=' + avSt +
+            ' pos=' + formatTimeHMS(positionMs) + '/' + formatTimeHMS(durationMs) +
+            (fname ? (' file="' + fname + '"') : '');
+    }
+
+    function clearDiagLog() {
+        try {
+            localStorage.removeItem(DIAG_LOG_KEY);
+        } catch (e) {
+            return diagStorageError(e);
+        }
+        if (diagLogFlushTimer) { clearTimeout(diagLogFlushTimer); diagLogFlushTimer = null; }
+        diagLogEntries = [];
+        diagLogLoaded = true;
+        diagLogDirty = false;
+        probe.diagLogCount = 0;
+        probe.diagLogStorageOk = true;
+        probe.diagLogLastError = '';
+        return true;
+    }
+
+    function setDiagLogEnabled(on) {
+        var next = !!on;
+        if (next === diagLogEnabled) return true;
+        diagLogEnabled = next;
+        if (!savePrefs()) {
+            diagLogEnabled = !next;
+            showToast(tr('diagPrefsErr'), 2600);
+            return false;
+        }
+        probe.diagLogEnabled = diagLogEnabled;
+        if (diagLogEnabled) {
+            appendDiagLine('LOG', 'enabled v' + APP_VERSION + ' mode=' + mode, false);
+            if (mode === 'player' && currentFile) {
+                lastDiagHeartbeatAt = Date.now();
+                appendDiagLine('PLAY', 'attached ' + playContextStr(), false);
+            }
+            var ok = flushDiagLog(true);
+            showToast(ok ? tr('diagLogOnToast') : (tr('diagLogWriteErr') + (probe.diagLogLastError ? (': ' + probe.diagLogLastError) : '')), 2600);
+            return ok;
+        } else {
+            if (loadDiagLogEntries().length) {
+                appendDiagLine('LOG', 'disabled', true);
+            }
+            showToast(tr('diagLogOffToast'), 1800);
+            return true;
+        }
+    }
+
+    probe.getDiagLog = function () { return loadDiagLogEntries().slice(); };
+    probe.exportDiagLog = function () { return loadDiagLogEntries().join('\n'); };
+    probe.clearDiagLog = clearDiagLog;
+    probe.flushDiagLog = function () { return flushDiagLog(true); };
 
     function showToast(text, ms) {
         if (!el.toast) return;
@@ -698,15 +939,22 @@
                 lineStepIdx: lineStepIdx,
                 seekStepIdx: seekStepIdx,
                 repeatMode: repeatMode,
-                fullScreen: fullScreen
+                fullScreen: fullScreen,
+                diagLog: diagLogEnabled
             }));
-        } catch (e) {}
+            return true;
+        } catch (e) { return false; }
     }
 
     function applyStaticLocale() {
         if (document.documentElement) document.documentElement.lang = lang;
         if (el.bsTitle) el.bsTitle.textContent = tr('bsTitle');
         if (el.bsFooter) el.bsFooter.textContent = tr('bsFooter');
+        $('about-hint').textContent = tr('aboutHint');
+        $('about-network').textContent = tr('aboutNetwork');
+        $('about-close').textContent = tr('aboutClose');
+        if (el.lvTitle) el.lvTitle.textContent = tr('lvTitle');
+        if (el.lvFooter) el.lvFooter.textContent = tr('lvFooter');
         if (el.photoLoading) el.photoLoading.textContent = tr('loading');
         if (el.photoHint) el.photoHint.textContent = tr('photoHint');
         if (el.psTitleText) el.psTitleText.textContent = tr('settings');
@@ -839,6 +1087,7 @@
         var timer = setTimeout(function () {
             if (settled) return;
             settled = true;
+            recordDiag('USB_WARN', 'content.getDirectories timeout (' + CONTENT_DIRS_TIMEOUT_MS + 'ms)', false);
             done();
         }, CONTENT_DIRS_TIMEOUT_MS);
         function finish() {
@@ -857,10 +1106,12 @@
                 contentDirsReady = true;
                 probe.contentDirCount = dirs.length;
                 finish();
-            }, function () {
+            }, function (err) {
+                recordDiag('USB_WARN', 'content.getDirectories err=' + errText(err), false);
                 finish();
             });
         } catch (e) {
+            recordDiag('USB_WARN', 'content.getDirectories throw=' + errText(e), false);
             finish();
         }
     }
@@ -1126,6 +1377,7 @@
                 if (loaded || myGen !== previewGen) return;
                 loaded = true;
                 probe.previewStatus = 'img-err';
+                recordDiag('PREVIEW_ERR', 'img preview fail file="' + item.name + '"', false);
                 el.previewPlaceholder.innerHTML = SVG.imageLg + '<div style="margin-top:12px;">' + tr('photoOpenErr') + '</div>';
             };
             el.previewImg.src = item.uri;
@@ -1148,13 +1400,14 @@
                 if (tileLoaded || myGen !== previewGen) return;
                 tileLoaded = true;
                 probe.previewStatus = 'img-err';
+                recordDiag('PREVIEW_ERR', 'tile img fail file="' + item.name + '"', false);
             };
             im.src = item.uri;
             if (im.complete && im.naturalWidth > 0) onTileLoad();
         }
     }
 
-    function seekBeforePlay(p, target, done) {
+    function seekBeforePlay(p, target, fileName, done) {
         var settled = false;
         var callbackReceived = false;
         var seq = ++playerSeekSeq;
@@ -1163,6 +1416,7 @@
             if (settled) return;
             settled = true;
             if (seq === playerSeekSeq) avSeekInFlight = false;
+            recordDiag('SEEK_WARN', 'seekBeforePlay timeout target=' + formatTimeHMS(target) + ' file="' + fileName + '"', true);
             if (flushDeferredAvLifecycle()) return;
             done(false);
         }, 3000);
@@ -1176,8 +1430,13 @@
             done(ok);
         };
         try {
-            p.seekTo(target, function () { finish(true); }, function () { finish(false); });
+            p.seekTo(target, function () { finish(true); }, function (err) {
+                if (settled) return;
+                recordDiag('SEEK_WARN', 'seekBeforePlay fail target=' + formatTimeHMS(target) + ' file="' + fileName + '" err=' + errText(err), true);
+                finish(false);
+            });
         } catch (e) {
+            recordDiag('SEEK_WARN', 'seekBeforePlay throw target=' + formatTimeHMS(target) + ' err=' + errText(e), true);
             if (!callbackReceived) finish(false);
         }
     }
@@ -1238,9 +1497,10 @@
                     if (myGen !== previewGen || document.hidden || mode !== 'browser') return;
                     if (gotFirst && previewMode === 'live') startHardwarePreview(item, rect, myGen);
                 },
-                onerror: function () {
+                onerror: function (err) {
                     if (myGen !== previewGen) return;
                     probe.previewStatus = 'error';
+                    recordDiag('PREVIEW_ERR', 'avplay onerror=' + errText(err) + ' file="' + item.name + '"', false);
                     closePreviewAvNow();
                     if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
                 }
@@ -1269,16 +1529,18 @@
 
                 var resPos = getResumePos(item);
                 var target = resPos > 5000 ? resPos : (dur > 60000 ? Math.floor(dur * 0.12) : Math.floor(dur * 0.2));
-                if (target > 1000 && dur > 0 && target < dur - 5000) seekBeforePlay(p, target, playPreview);
+                if (target > 1000 && dur > 0 && target < dur - 5000) seekBeforePlay(p, target, item.name, playPreview);
                 else playPreview();
-            }, function () {
+            }, function (prepErr) {
                 if (myGen !== previewGen) return;
                 probe.previewStatus = 'prep-error';
+                recordDiag('PREVIEW_ERR', 'prepare fail=' + errText(prepErr) + ' file="' + item.name + '"', false);
                 closePreviewAvNow();
                 if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
             });
         } catch (e) {
             probe.previewStatus = 'threw';
+            recordDiag('PREVIEW_ERR', 'open throw=' + errText(e) + ' file="' + item.name + '"', false);
             closePreviewAvNow();
         }
     }
@@ -1363,6 +1625,7 @@
 
         if (!probe.hasFilesystem) {
             logDiag(tr('fsUnavailable'));
+            recordDiag('USB_ERR', 'tizen.filesystem unavailable', true);
             renderBrowser();
             return;
         }
@@ -1386,6 +1649,7 @@
                 var resolveTimer = setTimeout(function () {
                     if (rootsDone) return;
                     rootsDone = true;
+                    recordDiag('USB_WARN', 'filesystem.resolve timeout pending=' + pending, false);
                     renderRoots();
                 }, SCAN_TIMEOUT_MS);
                 function onOneDone() {
@@ -1419,6 +1683,7 @@
 
             listTimer = setTimeout(function () {
                 listTimer = null;
+                recordDiag('USB_WARN', 'listStorages timeout, falling back to STATIC_ROOTS', false);
                 resolveNames(STATIC_ROOTS);
             }, SCAN_TIMEOUT_MS);
             try {
@@ -1430,10 +1695,12 @@
                         }
                     }
                     resolveNames(externalNames.length ? externalNames : STATIC_ROOTS);
-                }, function () {
+                }, function (err) {
+                    recordDiag('USB_WARN', 'listStorages err=' + errText(err), false);
                     resolveNames(STATIC_ROOTS);
                 });
             } catch (e) {
+                recordDiag('USB_WARN', 'listStorages throw=' + errText(e), false);
                 resolveNames(STATIC_ROOTS);
             }
         });
@@ -1442,6 +1709,7 @@
     function renderRoots() {
         scanningStorages = false;
         rootItems.sort(function (a, b) { return a.label < b.label ? -1 : (a.label > b.label ? 1 : 0); });
+        recordDiag('USB', 'scan done drives=' + rootItems.length + ' contentDirs=' + probe.contentDirCount, false);
         currentItems = rootItems.slice();
         focusIdx = 0;
         topRow = 0;
@@ -1529,6 +1797,7 @@
                 var label = title || dirObj.fullPath;
                 var message = tr('dirReadErr') + ' «' + label + '»' + (readError ? ': ' + readError : '');
                 logDiag(message);
+                recordDiag('DIR_ERR', 'read failed dir="' + label + '" err=' + readError, true);
                 showToast(message);
                 return;
             }
@@ -1565,6 +1834,7 @@
             rebuildCurrentFolderView();
             if (readError && (!contentTimedOut || !fsSucceeded || fsHadBrokenEntry || contentHadMorePages)) {
                 logDiag(tr('dirPartialLog') + readError);
+                recordDiag('DIR_WARN', 'partial read dir="' + (title || dirObj.fullPath) + '" err=' + readError + ' fsOk=' + (fsSucceeded ? 1 : 0) + ' broken=' + (fsHadBrokenEntry ? 1 : 0), true);
                 showToast(tr('dirPartialToast'));
             }
         }
@@ -1951,7 +2221,9 @@
 
     /* ── Pre-play Browser Settings Modal ──────────────────────────── */
     function getBrowserSettingsItems() {
+        var logCount = loadDiagLogEntries().length;
         return [
+            { id: 'about',    label: tr('about'),     val: 'OK' },
             { id: 'lang',     label: tr('bsLang'),     val: findLabel(LANGUAGES, lang) },
             { id: 'filter',   label: tr('bsFilter'),   val: findLabel(MEDIA_FILTERS, mediaFilter) },
             { id: 'view',     label: tr('bsView'),     val: findLabel(VIEW_MODES, viewMode) },
@@ -1962,12 +2234,15 @@
             { id: 'seekStep', label: tr('bsSeekStep'), val: pickLabel(SEEK_STEPS[seekStepIdx]) },
             { id: 'repeat',   label: tr('bsRepeat'),   val: findLabel(REPEAT_MODES, repeatMode) },
             { id: 'aspect',   label: tr('bsAspect'),   val: fullScreen ? tr('stretch') : tr('auto') },
+            { id: 'diagLog',  label: tr('bsDiagLog'),  val: diagLogEnabled ? tr('onLabel') : tr('offLabel') },
+            { id: 'viewLog',  label: tr('bsViewLog'),  val: tr('bsViewLogVal') + ' (' + logCount + ')' },
             { id: 'clearRes', label: tr('bsClearRes'), val: 'OK' }
         ];
     }
 
     function openBrowserSettings() {
         stopPreview();
+        setClass(document.body, 'logview-open', false);
         browserZone = 'settings';
         bsFocus = 0;
         setClass(document.body, 'bs-open', true);
@@ -1975,9 +2250,59 @@
     }
 
     function closeBrowserSettings() {
+        setClass(document.body, 'logview-open', false);
         browserZone = 'list';
         setClass(document.body, 'bs-open', false);
         renderBrowser();
+    }
+
+    function renderLogViewer(scrollToBottom) {
+        if (!el.lvBody) return;
+        var entries = loadDiagLogEntries();
+        if (el.lvTitle) el.lvTitle.textContent = tr('lvTitle');
+        if (el.lvFooter) el.lvFooter.textContent = tr('lvFooter');
+        if (el.lvMeta) {
+            var stText = probe.diagLogStorageOk === false
+                ? tr('lvStorageErr')
+                : (probe.diagLogStorageOk === true ? tr('lvStorageOk') : '');
+            var meta = entries.length + ' ' + tr('lvEntries') +
+                '  •  ' + (diagLogEnabled ? tr('onLabel') : tr('offLabel')) +
+                (stText ? ('  •  ' + stText) : '');
+            el.lvMeta.textContent = meta;
+        }
+        while (el.lvBody.firstChild) el.lvBody.removeChild(el.lvBody.firstChild);
+        if (!entries.length) {
+            var empty = document.createElement('div');
+            empty.className = 'lv-empty';
+            empty.textContent = tr(diagLogLoaded ? 'lvEmpty' : 'lvReadErr');
+            el.lvBody.appendChild(empty);
+            el.lvBody.scrollTop = 0;
+            return;
+        }
+        for (var i = 0; i < entries.length; i++) {
+            var line = entries[i];
+            var div = document.createElement('div');
+            var cls = 'lv-line';
+            if (line.indexOf('_ERR]') >= 0) cls += ' lv-err';
+            else if (line.indexOf('_WARN]') >= 0) cls += ' lv-warn';
+            div.className = cls;
+            div.textContent = line;
+            el.lvBody.appendChild(div);
+        }
+        if (scrollToBottom) el.lvBody.scrollTop = el.lvBody.scrollHeight;
+    }
+
+    function openLogViewer() {
+        if (diagLogDirty) flushDiagLog(false);
+        browserZone = 'logview';
+        setClass(document.body, 'logview-open', true);
+        renderLogViewer(true);
+    }
+
+    function closeLogViewer() {
+        setClass(document.body, 'logview-open', false);
+        browserZone = 'settings';
+        renderBrowserSettings();
     }
 
     function renderBrowserSettings() {
@@ -1989,7 +2314,8 @@
             row.textContent = items[i].label;
             var val = document.createElement('span');
             val.className = 'bs-val';
-            val.textContent = items[i].id === 'clearRes' ? items[i].val : ('‹ ' + items[i].val + ' ›');
+            var isAction = (items[i].id === 'about' || items[i].id === 'clearRes' || items[i].id === 'viewLog');
+            val.textContent = isAction ? items[i].val : ('‹ ' + items[i].val + ' ›');
             row.appendChild(val);
             el.bsList.appendChild(row);
         }
@@ -1999,7 +2325,12 @@
         var items = getBrowserSettingsItems();
         var id = items[bsFocus] && items[bsFocus].id;
         var d = dir || 1;
-        if (id === 'lang') {
+        if (id === 'about') {
+            if (!isEnter) return;
+            browserZone = 'about';
+            setClass(document.body, 'about-open', true);
+            return;
+        } else if (id === 'lang') {
             lang = cycleArrayId(LANGUAGES, lang, d);
             applyStaticLocale();
             if (navStack.length) rebuildCurrentFolderView(true);
@@ -2030,6 +2361,14 @@
             repeatMode = cycleArrayId(REPEAT_MODES, repeatMode, d);
         } else if (id === 'aspect') {
             fullScreen = !fullScreen;
+        } else if (id === 'diagLog') {
+            setDiagLogEnabled(!diagLogEnabled);
+            renderBrowserSettings();
+            return;
+        } else if (id === 'viewLog') {
+            if (!isEnter) return;
+            openLogViewer();
+            return;
         } else if (id === 'clearRes') {
             if (!isEnter) return;
             clearResumeMap();
@@ -2131,6 +2470,7 @@
             if (handled || myPhotoGen !== photoGen || mode !== 'photo') return;
             handled = true;
             el.photoLoading.style.display = 'none';
+            recordDiag('PHOTO_ERR', 'load fail file="' + item.name + '"', true);
             showToast(tr('photoLoadErr'));
             scheduleNextSlideshowTick();
         };
@@ -2242,7 +2582,11 @@
 
     function startMediaItem(item, opts) {
         var p = av();
-        if (!p) { showToast(tr('avplayUnavailable')); return; }
+        if (!p) {
+            recordDiag('PLAY_ERR', 'webapis.avplay unavailable file="' + (item ? item.name : '') + '"', true);
+            showToast(tr('avplayUnavailable'));
+            return;
+        }
         var skipResume = !!(opts && opts.skipResume);
         var startToast = (opts && opts.startToast) || '';
         if (skipResume) {
@@ -2259,6 +2603,7 @@
         currentPathAttempt = 0;
         durationMs = item.durationMs || 0;
         positionMs = 0;
+        lastDiagHeartbeatAt = Date.now();
         audioTracks = [];
         audioIdx = -1;
         subTracks = [];
@@ -2273,6 +2618,7 @@
         pendingQueuedSeek = null;
         clearSubtitleBox();
         setClass(document.body, 'settings-open', false);
+        recordDiag('PLAY', 'start kind=' + item.kind + ' file="' + item.name + '" size=' + (item.size || 0) + ' large=' + (item.isLargeFile ? 1 : 0) + ' paths=' + currentPathTried.length, true);
 
         var isAudio = (item.kind === 'audio');
         setClass(document.body, 'audio-playing', isAudio);
@@ -2293,6 +2639,7 @@
         var p = av();
         if (!p || !currentFile) return;
         if (currentPathAttempt >= currentPathTried.length) {
+            recordDiag('PLAY_ERR', 'open exhausted file="' + currentFile.name + '" paths=' + currentPathTried.length, true);
             closePlayer(tr('avplayOpenErr'));
             return;
         }
@@ -2316,6 +2663,7 @@
         var p = av();
         if (!p || !currentFile || generation !== playerGeneration || mode !== 'player') return;
         if (currentPathAttempt >= currentPathTried.length) {
+            recordDiag('PLAY_ERR', 'open exhausted file="' + currentFile.name + '" paths=' + currentPathTried.length, true);
             closePlayer(tr('avplayOpenErr'));
             return;
         }
@@ -2359,10 +2707,12 @@
                         p.play();
                         attempt(function () { p.setSpeed(1); });
                     } catch (playErr) {
+                        recordDiag('PLAY_ERR', 'play throw err=' + errText(playErr) + ' ' + playContextStr(), true);
                         closePlayer(tr('playStartErr') + playErr.message);
                         return;
                     }
                     playerState = 'playing';
+                    lastDiagHeartbeatAt = Date.now();
                     readTracks();
                     if (resumed) {
                         positionMs = saved;
@@ -2370,13 +2720,18 @@
                     } else if (startToast) {
                         showToast(startToast, 1600);
                     }
+                    recordDiag('PLAY', 'playing attempt=' + currentPathAttempt + ' resumed=' + (resumed ? 1 : 0) + ' audio=' + audioTracks.length + ' subs=' + subTracks.length + ' ' + playContextStr(), false);
                     showOsd(currentFile.kind === 'audio');
                 }
 
-                if (saved > 5000 && saved < durationMs - 15000) seekBeforePlay(p, saved, beginPlayback);
+                if (saved > 5000 && saved < durationMs - 15000) seekBeforePlay(p, saved, currentFile.name, beginPlayback);
                 else beginPlayback(false);
-            }, nextPath);
+            }, function (prepErr) {
+                recordDiag('PLAY_ERR', 'prepare fail attempt=' + currentPathAttempt + ' path="' + path + '" err=' + errText(prepErr), true);
+                nextPath();
+            });
         } catch (openErr) {
+            recordDiag('PLAY_ERR', 'open throw attempt=' + currentPathAttempt + ' path="' + path + '" err=' + errText(openErr), true);
             nextPath();
         }
     }
@@ -2414,6 +2769,7 @@
         onbufferingstart: function () {
             if (mode === 'player' && playerState !== 'opening' && playerState !== 'paused') {
                 playerState = 'buffering';
+                recordDiag('PLAY', 'buffering start ' + playContextStr(), false);
                 if (isOsdVisible() || (!pendingSeekKeepHidden && Date.now() >= suppressBufferingOsdUntil)) showOsd(true);
             }
         },
@@ -2421,6 +2777,7 @@
         onbufferingcomplete: function () {
             if (mode === 'player' && playerState === 'buffering') {
                 playerState = 'playing';
+                recordDiag('PLAY', 'buffering done ' + playContextStr(), false);
                 if (isOsdVisible() || (!pendingSeekKeepHidden && Date.now() >= suppressBufferingOsdUntil)) showOsd(currentFile && currentFile.kind === 'audio');
             }
         },
@@ -2434,12 +2791,16 @@
                     if (isOsdVisible()) renderSegments();
                 }
             }
+            var now = Date.now();
             if (!avSeekInFlight && currentFile && currentFile.kind === 'video') {
-                var now = Date.now();
                 if (now - lastResumeSaveAt >= RESUME_SAVE_INTERVAL_MS) {
                     lastResumeSaveAt = now;
                     saveResume(currentFile, positionMs, durationMs);
                 }
+            }
+            if (diagLogEnabled && currentFile && (now - lastDiagHeartbeatAt >= DIAG_HEARTBEAT_MS)) {
+                lastDiagHeartbeatAt = now;
+                recordDiag('PLAY', 'tick ' + playContextStr(), false);
             }
             if (isOsdVisible() && !scrubbing && !avSeekInFlight) updateTimelineAndDeltas();
         },
@@ -2471,6 +2832,7 @@
         },
         onstreamcompleted: function () {
             if (!currentFile) return;
+            recordDiag('PLAY', 'completed ' + playContextStr(), true);
             positionMs = 0;
             if (currentFile.kind === 'video') saveResume(currentFile, 0, durationMs);
             if (repeatMode === 'one') {
@@ -2486,6 +2848,7 @@
             }
         },
         onerror: function (err) {
+            recordDiag('PLAY_ERR', 'avplay onerror=' + errText(err) + ' attempt=' + currentPathAttempt + ' ' + playContextStr(), true);
             if (playerState === 'opening') {
                 currentPathAttempt++;
                 tryOpenCurrentAttempt();
@@ -2496,6 +2859,9 @@
     };
 
     function closePlayer(toastMsg) {
+        if (currentFile) {
+            recordDiag('PLAY', 'close reason="' + (toastMsg || 'user') + '" ' + playContextStr(), true);
+        }
         playerGeneration++;
         cancelPendingScrub();
         var lastPlayedName = currentFile ? currentFile.name : '';
@@ -2558,6 +2924,7 @@
                 var afterPlay = attempt(function () { return p.getState(); });
                 if (afterPlay === 'PAUSED') playerState = 'paused';
                 else if (afterPlay === 'PLAYING') playerState = 'playing';
+                recordDiag('PLAY_ERR', 'play() throw err=' + errText(e) + ' after=' + afterPlay + ' ' + playContextStr(), true);
                 return false;
             }
         }
@@ -2574,6 +2941,7 @@
                 var afterPause = attempt(function () { return p.getState(); });
                 if (afterPause === 'PLAYING') playerState = 'playing';
                 else if (afterPause === 'PAUSED') playerState = 'paused';
+                recordDiag('PLAY_ERR', 'pause() throw err=' + errText(e2) + ' after=' + afterPause + ' ' + playContextStr(), true);
                 return false;
             }
         }
@@ -2637,6 +3005,8 @@
         }
 
         var prevPos = positionMs;
+        var seekFile = currentFile;
+        var seekDuration = durationMs;
         positionMs = t;
         clearSubtitleBox();
         var gen = playerGeneration;
@@ -2648,17 +3018,23 @@
 
         var settled = false;
         var seekTimer = null;
-        var finishSeek = function (ok) {
+        var finishSeek = function (ok, failReason) {
             if (settled) return;
             settled = true;
             if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
             if (seq === playerSeekSeq) avSeekInFlight = false;
-            if (flushDeferredAvLifecycle()) return;
-            if (gen !== playerGeneration || seq !== playerSeekSeq || mode !== 'player') return;
-            if (!ok) {
+            var active = gen === playerGeneration && seq === playerSeekSeq && mode === 'player';
+            if (!ok && active) {
                 var realPos = attempt(function () { return Number(p.getCurrentTime()); });
                 positionMs = (typeof realPos === 'number' && !isNaN(realPos) && realPos >= 0) ? realPos : prevPos;
             }
+            if (!ok && diagLogEnabled) {
+                var context = active ? 'real=' + formatTimeHMS(positionMs) + ' ' + playContextStr() :
+                    'superseded duration=' + formatTimeHMS(seekDuration) + ' file="' + seekFile.name + '"';
+                recordDiag('SEEK_ERR', failReason + ' target=' + formatTimeHMS(t) + ' prev=' + formatTimeHMS(prevPos) + ' ' + context, true);
+            }
+            if (flushDeferredAvLifecycle()) return;
+            if (!active) return;
             if (pendingQueuedSeek) {
                 var next = pendingQueuedSeek;
                 var nextAction = pendingSeekAction || next.autoPlay;
@@ -2680,14 +3056,15 @@
                 showOsd(playerState === 'paused' || (currentFile && currentFile.kind === 'audio'));
             }
         };
+        recordDiag('SEEK', 'to=' + formatTimeHMS(t) + ' from=' + formatTimeHMS(prevPos), false);
         seekTimer = setTimeout(function () {
             seekTimer = null;
-            finishSeek(false);
+            finishSeek(false, 'timeout(' + SEEK_TIMEOUT_MS + 'ms)');
         }, SEEK_TIMEOUT_MS);
         try {
-            p.seekTo(t, function () { finishSeek(true); }, function () { finishSeek(false); });
+            p.seekTo(t, function () { finishSeek(true); }, function (err) { finishSeek(false, 'cb_err=' + errText(err)); });
         } catch (e) {
-            finishSeek(false);
+            finishSeek(false, 'throw=' + errText(e));
         }
         if (avSeekInFlight && !pendingSeekKeepHidden) {
             showOsd(true);
@@ -2780,8 +3157,10 @@
             if (wasPaused) attempt(function () { p.play(); });
             p.setSelectTrack('AUDIO', track.index);
             audioIdx = nextIdx;
+            recordDiag('AUDIO', 'track=' + (audioIdx + 1) + '/' + audioTracks.length + ' (' + track.label + ') ' + playContextStr(), false);
             showToast(tr('audioPrefix') + (audioIdx + 1) + '/' + audioTracks.length + ' (' + track.label + ')');
         } catch (e) {
+            recordDiag('AUDIO_ERR', 'setSelectTrack idx=' + track.index + ' err=' + errText(e) + ' ' + playContextStr(), true);
             showToast(tr('audioErr') + e.message);
         } finally {
             if (wasPaused) applyAvPlayPause(p, 'pause');
@@ -2807,8 +3186,10 @@
                 attempt(function () { p.setSilentSubtitle(false); });
                 subIdx = nextIdx;
                 clearSubtitleBox();
+                recordDiag('SUB', 'track=' + (subIdx + 1) + '/' + subTracks.length + ' (' + track.label + ') ' + playContextStr(), false);
                 showToast(tr('subsPrefix') + (subIdx + 1) + '/' + subTracks.length + ' (' + track.label + ')');
             } catch (e) {
+                recordDiag('SUB_ERR', 'setSelectTrack idx=' + track.index + ' err=' + errText(e) + ' ' + playContextStr(), true);
                 showToast(tr('subsErr') + e.message);
             }
         }
@@ -2820,6 +3201,7 @@
     function cycleLineStep(dir) { lineStepIdx = (lineStepIdx + (dir || 1) + LINE_STEPS.length) % LINE_STEPS.length; savePrefs(); renderSettingsPopup(); }
     function cycleSeekStep(dir) { seekStepIdx = (seekStepIdx + (dir || 1) + SEEK_STEPS.length) % SEEK_STEPS.length; savePrefs(); renderSettingsPopup(); }
     function cycleLanguage(dir) { lang = cycleArrayId(LANGUAGES, lang, dir || 1); savePrefs(); applyStaticLocale(); renderOsd(); }
+    function toggleDiagLog() { setDiagLogEnabled(!diagLogEnabled); renderSettingsPopup(); }
 
     /* ── Equal-interval 5 Seek Segments ───────────────────────────── */
     function getSegmentTimestamps() {
@@ -2992,6 +3374,7 @@
             { id: 'lineStep', label: tr('psLineStep'), val: pickLabel(LINE_STEPS[lineStepIdx]) },
             { id: 'step',     label: tr('psSeekStep'), val: pickLabel(SEEK_STEPS[seekStepIdx]) },
             { id: 'lang',     label: tr('psLang'),     val: findLabel(LANGUAGES, lang) },
+            { id: 'diagLog',  label: tr('psDiagLog'),  val: diagLogEnabled ? tr('onLabel') : tr('offLabel') },
             { id: 'exit',     label: tr('psExit'),     val: 'OK' }
         ];
     }
@@ -3074,6 +3457,26 @@
                 renderBrowser();
             } else if (code === KEY.RED) {
                 scanStorages();
+            }
+            return;
+        }
+        if (browserZone === 'about') {
+            if (code === KEY.BACK || code === KEY.ENTER || code === KEY.INFO || code === KEY.TOOLS) {
+                setClass(document.body, 'about-open', false);
+                browserZone = 'settings';
+            }
+            return;
+        }
+        if (browserZone === 'logview') {
+            if (code === KEY.BACK || code === KEY.ENTER || code === KEY.INFO || code === KEY.TOOLS) { closeLogViewer(); return; }
+            if (code === KEY.UP && el.lvBody) { el.lvBody.scrollTop = Math.max(0, el.lvBody.scrollTop - 240); return; }
+            if (code === KEY.DOWN && el.lvBody) { el.lvBody.scrollTop += 240; return; }
+            if (code === KEY.LEFT && el.lvBody) { el.lvBody.scrollTop = 0; return; }
+            if (code === KEY.RIGHT && el.lvBody) { el.lvBody.scrollTop = el.lvBody.scrollHeight; return; }
+            if (code === KEY.RED) {
+                var cleared = clearDiagLog();
+                renderLogViewer(false);
+                showToast(tr(cleared ? 'lvCleared' : 'lvClearErr'), 1800);
             }
             return;
         }
@@ -3173,6 +3576,8 @@
         }
         if (code === KEY.BACK) {
             if (!goBackDirectory()) {
+                recordDiag('APP', 'exit', true);
+                if (diagLogDirty) flushDiagLog(false);
                 stopPreview();
                 attempt(function () { tizen.application.getCurrentApplication().exit(); });
             }
@@ -3190,6 +3595,7 @@
         else if (id === 'lineStep') cycleLineStep(dir);
         else if (id === 'step') cycleSeekStep(dir);
         else if (id === 'lang') cycleLanguage(dir);
+        else if (id === 'diagLog') toggleDiagLog();
         else if (id === 'exit' && isEnter) closePlayer('');
     }
 
@@ -3341,6 +3747,10 @@
         el.bsFooter           = $('bs-footer');
         el.bsList             = $('bs-list');
         el.bsVersion          = $('bs-version');
+        el.lvTitle            = $('lv-title');
+        el.lvMeta             = $('lv-meta');
+        el.lvBody             = $('lv-body');
+        el.lvFooter           = $('lv-footer');
         el.psTitleText        = $('ps-title-text');
         el.psVersion          = $('ps-version');
         el.photoImg           = $('photo-img');
@@ -3370,6 +3780,7 @@
         el.toast              = $('toast');
 
         el.appVersion.textContent = 'v' + APP_VERSION;
+        $('about-version').textContent = 'v' + APP_VERSION;
         el.bsVersion.textContent = 'v' + APP_VERSION + ' • Tizen 2.4';
         el.psVersion.textContent = 'v' + APP_VERSION;
         if (el.statusBar) el.statusBar.textContent = tr('ready');
@@ -3392,14 +3803,35 @@
             }
         }, false);
 
+        loadDiagLogEntries();
+        if (diagLogEnabled) {
+            recordDiag('APP', 'start v' + APP_VERSION + ' fs=' + (probe.hasFilesystem ? 1 : 0) + ' content=' + (probe.hasContent ? 1 : 0) + ' avplay=' + (probe.hasAvplay ? 1 : 0), true);
+        }
+
+        window.onerror = function (message, source, lineno, colno, error) {
+            var loc = (source ? String(source).replace(/^.*\//, '') : '?') + ':' + (lineno || 0) + ':' + (colno || 0);
+            var detail = error ? errText(error) : errText(message);
+            recordDiag('JS_ERR', detail + ' @ ' + loc + ' mode=' + mode, true);
+        };
+
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) {
+                recordDiag('APP', 'hidden mode=' + mode + (mode === 'player' ? (' ' + playContextStr()) : ''), true);
                 if (mode === 'player') closePlayer('');
                 else if (mode === 'photo') closePhotoViewer();
                 else stopPreview();
-            } else if (mode === 'browser') {
-                schedulePreviewForFocused();
+                if (diagLogDirty) flushDiagLog(false);
+            } else {
+                recordDiag('APP', 'visible mode=' + mode, false);
+                if (mode === 'browser') schedulePreviewForFocused();
             }
+        }, false);
+
+        window.addEventListener('pagehide', function () {
+            if (diagLogDirty) flushDiagLog(false);
+        }, false);
+        window.addEventListener('beforeunload', function () {
+            if (diagLogDirty) flushDiagLog(false);
         }, false);
 
         scanStorages();
