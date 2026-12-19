@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    var APP_VERSION = '0.9.6';
+    var APP_VERSION = '0.9.7';
 
     var KEY = {
         LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -189,6 +189,7 @@
             stretch: 'Растянуть',
             auto: 'Авто',
             resumeCleared: 'История позиций очищена',
+            resumeClearErr: 'Не удалось очистить историю позиций',
             slideshowOn: 'Слайд-шоу: ВКЛ',
             photoLoadErr: 'Не удалось загрузить фото',
             slideshowOff: 'Слайд-шоу: выкл',
@@ -334,6 +335,7 @@
             stretch: 'Stretch',
             auto: 'Auto',
             resumeCleared: 'Resume history cleared',
+            resumeClearErr: 'Could not clear resume history',
             slideshowOn: 'Slideshow: ON',
             photoLoadErr: 'Failed to load photo',
             slideshowOff: 'Slideshow: off',
@@ -585,6 +587,7 @@
     var currentPathAttempt = 0;
     var durationMs = 0;
     var positionMs = 0;
+    var seekTargetMs = null; // Only the timeline uses unconfirmed seek targets.
     var audioTracks = [];
     var audioIdx = -1;
     var subTracks = [];
@@ -626,11 +629,11 @@
         node.className = out.join(' ');
     }
 
-    function logDiag(msg) {
-        var line = String(msg);
+    function logDiag(msg, summary) {
+        var line = summary || msg;
         probe.logs.push(line);
         if (probe.logs.length > 60) probe.logs.shift();
-        if (el.statusBar) el.statusBar.textContent = line;
+        if (el.statusBar) el.statusBar.textContent = msg;
         try { console.log('[Tizen24MP] ' + line); } catch (e) {}
     }
 
@@ -640,22 +643,16 @@
     }
 
     function errText(err) {
-        if (err === undefined || err === null) return '';
-        var s = '';
-        if (typeof err === 'string') {
-            s = err;
-        } else if (typeof err === 'object') {
-            if (err.name && err.message) s = err.name + ': ' + err.message;
-            else if (err.message) s = String(err.message);
-            else if (err.name) s = String(err.name);
-            else {
-                try { s = JSON.stringify(err); } catch (e) { s = String(err); }
-            }
-        } else {
-            s = String(err);
-        }
-        s = s.replace(/[\r\n\t]+/g, ' ');
-        return s.length > 240 ? (s.slice(0, 237) + '...') : s;
+        // Native error messages may contain the full USB path.
+        var code = err && typeof err === 'object' ? (err.name || err.code) : err;
+        if (typeof code === 'number') return String(code);
+        if (typeof code === 'string' && /^(?:[A-Z0-9_]+|[A-Za-z]+Error|Error)$/.test(code)) return code;
+        return 'unknown';
+    }
+
+    function diagFormat(item) {
+        var ext = getExt(item.name);
+        return 'ext=' + (VIDEO_EXTS[ext] === 1 || AUDIO_EXTS[ext] === 1 || IMAGE_EXTS[ext] === 1 ? ext : '?');
     }
 
     function trimDiagLogEntries(entries) {
@@ -670,7 +667,7 @@
 
     function diagStorageError(err) {
         probe.diagLogStorageOk = false;
-        probe.diagLogLastError = errText(err);
+        probe.diagLogLastError = err === 'readback mismatch' ? err : errText(err);
         return false;
     }
 
@@ -682,9 +679,18 @@
                 var parsed = JSON.parse(raw);
                 if (!Array.isArray(parsed)) throw new Error('Invalid log format');
                 // Keep events collected while storage was unavailable.
-                diagLogEntries = parsed.filter(function (line) {
-                    return typeof line === 'string';
-                }).concat(diagLogEntries);
+                var previous = [];
+                for (var i = 0; i < parsed.length; i++) {
+                    if (typeof parsed[i] !== 'string') continue;
+                    // Older logs included quoted paths and unfiltered error details.
+                    var line = parsed[i].replace(/ (?:file|path|dir|reason)=".*$/, ' [redacted]');
+                    if (/\[\w+_(?:ERR|WARN)\].*(?:file:|[\\/][^\s/]+[\\/])/i.test(line)) {
+                        line = line.replace(/\] .*/, '] [redacted]');
+                    }
+                    if (line !== parsed[i]) diagLogDirty = true;
+                    previous.push(line);
+                }
+                diagLogEntries = previous.concat(diagLogEntries);
                 trimDiagLogEntries(diagLogEntries);
             }
             diagLogLoaded = true;
@@ -757,10 +763,9 @@
         if (!diagLogEnabled) return '';
         var p = av();
         var avSt = p ? (attempt(function () { return p.getState(); }) || '?') : 'none';
-        var fname = currentFile ? currentFile.name : '';
         return 'state=' + playerState + ' av=' + avSt +
             ' pos=' + formatTimeHMS(positionMs) + '/' + formatTimeHMS(durationMs) +
-            (fname ? (' file="' + fname + '"') : '');
+            (currentFile ? ' ' + diagFormat(currentFile) : '');
     }
 
     function clearDiagLog() {
@@ -969,17 +974,23 @@
         if (resumeMapCache) return resumeMapCache;
         try {
             var raw = localStorage.getItem(RESUME_KEY);
-            var parsed = raw ? JSON.parse(raw) : {};
-            resumeMapCache = (parsed && typeof parsed === 'object') ? parsed : {};
+            var parsed = raw === null ? {} : JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+            resumeMapCache = parsed;
         } catch (e) {
-            resumeMapCache = {};
+            return null;
         }
         return resumeMapCache;
     }
 
     function clearResumeMap() {
+        try {
+            localStorage.removeItem(RESUME_KEY);
+        } catch (e) {
+            return false;
+        }
         resumeMapCache = {};
-        attempt(function () { localStorage.removeItem(RESUME_KEY); });
+        return true;
     }
 
     function pruneResumeMap(map) {
@@ -1032,6 +1043,7 @@
         var legacyKey = normUri(item.uri);
         try {
             var map = loadResumeMap();
+            if (!map) return;
             var changed = false;
             if (key && map[key] !== undefined) { delete map[key]; changed = true; }
             if (legacyKey && map[legacyKey] !== undefined) { delete map[legacyKey]; changed = true; }
@@ -1047,6 +1059,7 @@
         if (!key) return;
         try {
             var map = loadResumeMap();
+            if (!map) return;
             var legacyKey = normUri(item.uri);
             if (legacyKey !== key) delete map[legacyKey];
             if (ms > 5000 && ms < dur - 15000) {
@@ -1062,6 +1075,7 @@
     function getResumeObj(item) {
         if (!item || !item.uri) return null;
         var map = loadResumeMap();
+        if (!map) return null;
         var key = resumeKey(item);
         var legacyKey = normUri(item.uri);
         var v = (key && map[key]) || (legacyKey !== key ? map[legacyKey] : null);
@@ -1077,6 +1091,7 @@
     /* ── Content API Directory Index (fixes Tizen 2.4 >2GB bug) ───── */
     function loadContentDirectoryMap(done) {
         contentDirMap = {};
+        probe.contentDirCount = 0;
         contentDirsReady = false;
         brokenContentDirs = {};
         if (!probe.hasContent || typeof tizen.content.getDirectories !== 'function') {
@@ -1377,7 +1392,7 @@
                 if (loaded || myGen !== previewGen) return;
                 loaded = true;
                 probe.previewStatus = 'img-err';
-                recordDiag('PREVIEW_ERR', 'img preview fail file="' + item.name + '"', false);
+                recordDiag('PREVIEW_ERR', 'img preview fail ' + diagFormat(item), false);
                 el.previewPlaceholder.innerHTML = SVG.imageLg + '<div style="margin-top:12px;">' + tr('photoOpenErr') + '</div>';
             };
             el.previewImg.src = item.uri;
@@ -1400,14 +1415,14 @@
                 if (tileLoaded || myGen !== previewGen) return;
                 tileLoaded = true;
                 probe.previewStatus = 'img-err';
-                recordDiag('PREVIEW_ERR', 'tile img fail file="' + item.name + '"', false);
+                recordDiag('PREVIEW_ERR', 'tile img fail ' + diagFormat(item), false);
             };
             im.src = item.uri;
             if (im.complete && im.naturalWidth > 0) onTileLoad();
         }
     }
 
-    function seekBeforePlay(p, target, fileName, done) {
+    function seekBeforePlay(p, target, item, done) {
         var settled = false;
         var callbackReceived = false;
         var seq = ++playerSeekSeq;
@@ -1416,7 +1431,7 @@
             if (settled) return;
             settled = true;
             if (seq === playerSeekSeq) avSeekInFlight = false;
-            recordDiag('SEEK_WARN', 'seekBeforePlay timeout target=' + formatTimeHMS(target) + ' file="' + fileName + '"', true);
+            recordDiag('SEEK_WARN', 'seekBeforePlay timeout target=' + formatTimeHMS(target) + ' ' + diagFormat(item), true);
             if (flushDeferredAvLifecycle()) return;
             done(false);
         }, 3000);
@@ -1432,7 +1447,7 @@
         try {
             p.seekTo(target, function () { finish(true); }, function (err) {
                 if (settled) return;
-                recordDiag('SEEK_WARN', 'seekBeforePlay fail target=' + formatTimeHMS(target) + ' file="' + fileName + '" err=' + errText(err), true);
+                recordDiag('SEEK_WARN', 'seekBeforePlay fail target=' + formatTimeHMS(target) + ' ' + diagFormat(item) + ' err=' + errText(err), true);
                 finish(false);
             });
         } catch (e) {
@@ -1499,9 +1514,9 @@
                 },
                 onerror: function (err) {
                     if (myGen !== previewGen) return;
+                    stopPreview();
                     probe.previewStatus = 'error';
-                    recordDiag('PREVIEW_ERR', 'avplay onerror=' + errText(err) + ' file="' + item.name + '"', false);
-                    closePreviewAvNow();
+                    recordDiag('PREVIEW_ERR', 'avplay onerror=' + errText(err) + ' ' + diagFormat(item), false);
                     if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
                 }
             });
@@ -1529,18 +1544,18 @@
 
                 var resPos = getResumePos(item);
                 var target = resPos > 5000 ? resPos : (dur > 60000 ? Math.floor(dur * 0.12) : Math.floor(dur * 0.2));
-                if (target > 1000 && dur > 0 && target < dur - 5000) seekBeforePlay(p, target, item.name, playPreview);
+                if (target > 1000 && dur > 0 && target < dur - 5000) seekBeforePlay(p, target, item, playPreview);
                 else playPreview();
             }, function (prepErr) {
                 if (myGen !== previewGen) return;
                 probe.previewStatus = 'prep-error';
-                recordDiag('PREVIEW_ERR', 'prepare fail=' + errText(prepErr) + ' file="' + item.name + '"', false);
+                recordDiag('PREVIEW_ERR', 'prepare fail=' + errText(prepErr) + ' ' + diagFormat(item), false);
                 closePreviewAvNow();
                 if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
             });
         } catch (e) {
             probe.previewStatus = 'threw';
-            recordDiag('PREVIEW_ERR', 'open throw=' + errText(e) + ' file="' + item.name + '"', false);
+            recordDiag('PREVIEW_ERR', 'open throw=' + errText(e) + ' ' + diagFormat(item), false);
             closePreviewAvNow();
         }
     }
@@ -1604,7 +1619,8 @@
         currentItems = cur.items;
         focusIdx = Math.min(focusIdx, Math.max(0, currentItems.length - 1));
         if (!preserveScroll) topRow = 0;
-        logDiag(cur.title + ' — ' + tr('statFolders') + ': ' + cur.dirs.length + ', ' + tr('statVideos') + ': ' + vids.length + ', ' + tr('statPhotos') + ': ' + imgs.length + ', ' + tr('statAudios') + ': ' + auds.length + '   |   ' + tr('statHint'));
+        var stats = tr('statFolders') + ': ' + cur.dirs.length + ', ' + tr('statVideos') + ': ' + vids.length + ', ' + tr('statPhotos') + ': ' + imgs.length + ', ' + tr('statAudios') + ': ' + auds.length + '   |   ' + tr('statHint');
+        logDiag(cur.title + ' — ' + stats, stats);
         renderBrowser();
     }
 
@@ -1744,6 +1760,7 @@
         var contentTimedOut = false;
         var contentHadMorePages = false;
         var readError = '';
+        var readCode = '';
         var fsTimer = null;
         var contentTimer = null;
 
@@ -1768,6 +1785,8 @@
                     if (entry.size > 0) prev.size = entry.size;
                     if (entry.uri) prev.uri = entry.uri;
                     if (entry.modified) prev.modified = entry.modified;
+                } else if (!prev.size && entry.size) {
+                    prev.size = entry.size;
                 }
                 if (entry.durationMs && !prev.durationMs) prev.durationMs = entry.durationMs;
                 if (entry.width && !prev.width) { prev.width = entry.width; prev.height = entry.height; }
@@ -1787,7 +1806,10 @@
                 contentSettled = true;
                 if (contentTimer) { clearTimeout(contentTimer); contentTimer = null; }
             }
-            if (err) readError = err.message || err.name || String(err);
+            if (err) {
+                readError = err.message || err.name || String(err);
+                readCode = source + ' ' + (err === 'content.find timeout' || err === 'filesystem.listFiles timeout' ? 'timeout' : errText(err));
+            }
             if (--pending > 0) return;
             clearReadTimers();
             pendingDirectory = null;
@@ -1796,8 +1818,8 @@
                 renderBrowser();
                 var label = title || dirObj.fullPath;
                 var message = tr('dirReadErr') + ' «' + label + '»' + (readError ? ': ' + readError : '');
-                logDiag(message);
-                recordDiag('DIR_ERR', 'read failed dir="' + label + '" err=' + readError, true);
+                logDiag(message, readCode || tr('dirReadErr'));
+                recordDiag('DIR_ERR', 'read failed err=' + readCode, true);
                 showToast(message);
                 return;
             }
@@ -1833,8 +1855,8 @@
             topRow = 0;
             rebuildCurrentFolderView();
             if (readError && (!contentTimedOut || !fsSucceeded || fsHadBrokenEntry || contentHadMorePages)) {
-                logDiag(tr('dirPartialLog') + readError);
-                recordDiag('DIR_WARN', 'partial read dir="' + (title || dirObj.fullPath) + '" err=' + readError + ' fsOk=' + (fsSucceeded ? 1 : 0) + ' broken=' + (fsHadBrokenEntry ? 1 : 0), true);
+                logDiag(tr('dirPartialLog') + readError, readCode);
+                recordDiag('DIR_WARN', 'partial read err=' + readCode + ' fsOk=' + (fsSucceeded ? 1 : 0) + ' broken=' + (fsHadBrokenEntry ? 1 : 0), true);
                 showToast(tr('dirPartialToast'));
             }
         }
@@ -2371,8 +2393,7 @@
             return;
         } else if (id === 'clearRes') {
             if (!isEnter) return;
-            clearResumeMap();
-            showToast(tr('resumeCleared'));
+            showToast(tr(clearResumeMap() ? 'resumeCleared' : 'resumeClearErr'));
         }
         savePrefs();
         renderBrowserSettings();
@@ -2470,7 +2491,7 @@
             if (handled || myPhotoGen !== photoGen || mode !== 'photo') return;
             handled = true;
             el.photoLoading.style.display = 'none';
-            recordDiag('PHOTO_ERR', 'load fail file="' + item.name + '"', true);
+            recordDiag('PHOTO_ERR', 'load fail ' + diagFormat(item), true);
             showToast(tr('photoLoadErr'));
             scheduleNextSlideshowTick();
         };
@@ -2583,7 +2604,7 @@
     function startMediaItem(item, opts) {
         var p = av();
         if (!p) {
-            recordDiag('PLAY_ERR', 'webapis.avplay unavailable file="' + (item ? item.name : '') + '"', true);
+            recordDiag('PLAY_ERR', 'webapis.avplay unavailable', true);
             showToast(tr('avplayUnavailable'));
             return;
         }
@@ -2603,6 +2624,7 @@
         currentPathAttempt = 0;
         durationMs = item.durationMs || 0;
         positionMs = 0;
+        seekTargetMs = null;
         lastDiagHeartbeatAt = Date.now();
         audioTracks = [];
         audioIdx = -1;
@@ -2618,7 +2640,7 @@
         pendingQueuedSeek = null;
         clearSubtitleBox();
         setClass(document.body, 'settings-open', false);
-        recordDiag('PLAY', 'start kind=' + item.kind + ' file="' + item.name + '" size=' + (item.size || 0) + ' large=' + (item.isLargeFile ? 1 : 0) + ' paths=' + currentPathTried.length, true);
+        recordDiag('PLAY', 'start kind=' + item.kind + ' ' + diagFormat(item) + ' size=' + (item.size || 0) + ' large=' + (item.isLargeFile ? 1 : 0) + ' paths=' + currentPathTried.length, true);
 
         var isAudio = (item.kind === 'audio');
         setClass(document.body, 'audio-playing', isAudio);
@@ -2639,7 +2661,7 @@
         var p = av();
         if (!p || !currentFile) return;
         if (currentPathAttempt >= currentPathTried.length) {
-            recordDiag('PLAY_ERR', 'open exhausted file="' + currentFile.name + '" paths=' + currentPathTried.length, true);
+            recordDiag('PLAY_ERR', 'open exhausted ' + diagFormat(currentFile) + ' paths=' + currentPathTried.length, true);
             closePlayer(tr('avplayOpenErr'));
             return;
         }
@@ -2663,7 +2685,7 @@
         var p = av();
         if (!p || !currentFile || generation !== playerGeneration || mode !== 'player') return;
         if (currentPathAttempt >= currentPathTried.length) {
-            recordDiag('PLAY_ERR', 'open exhausted file="' + currentFile.name + '" paths=' + currentPathTried.length, true);
+            recordDiag('PLAY_ERR', 'open exhausted ' + diagFormat(currentFile) + ' paths=' + currentPathTried.length, true);
             closePlayer(tr('avplayOpenErr'));
             return;
         }
@@ -2724,14 +2746,15 @@
                     showOsd(currentFile.kind === 'audio');
                 }
 
-                if (saved > 5000 && saved < durationMs - 15000) seekBeforePlay(p, saved, currentFile.name, beginPlayback);
+                if (saved > 5000 && saved < durationMs - 15000) seekBeforePlay(p, saved, currentFile, beginPlayback);
                 else beginPlayback(false);
             }, function (prepErr) {
-                recordDiag('PLAY_ERR', 'prepare fail attempt=' + currentPathAttempt + ' path="' + path + '" err=' + errText(prepErr), true);
+                if (generation !== playerGeneration) return;
+                recordDiag('PLAY_ERR', 'prepare fail attempt=' + currentPathAttempt + ' err=' + errText(prepErr), true);
                 nextPath();
             });
         } catch (openErr) {
-            recordDiag('PLAY_ERR', 'open throw attempt=' + currentPathAttempt + ' path="' + path + '" err=' + errText(openErr), true);
+            recordDiag('PLAY_ERR', 'open throw attempt=' + currentPathAttempt + ' err=' + errText(openErr), true);
             nextPath();
         }
     }
@@ -2860,9 +2883,10 @@
 
     function closePlayer(toastMsg) {
         if (currentFile) {
-            recordDiag('PLAY', 'close reason="' + (toastMsg || 'user') + '" ' + playContextStr(), true);
+            recordDiag('PLAY', 'close ' + playContextStr(), true);
         }
         playerGeneration++;
+        seekTargetMs = null;
         cancelPendingScrub();
         var lastPlayedName = currentFile ? currentFile.name : '';
         if (currentFile && currentFile.kind === 'video' && positionMs > 0) {
@@ -2980,6 +3004,10 @@
         }
     }
 
+    function timelinePositionMs() {
+        return seekTargetMs === null ? positionMs : seekTargetMs;
+    }
+
     function seekToMs(targetMs, autoPlay, keepHidden) {
         var p = av();
         if (!p || playerState === 'opening') return;
@@ -2992,13 +3020,13 @@
         var wantPause = (autoPlay === 'pause');
         var stayHidden = !!keepHidden;
         if (stayHidden) suppressBufferingOsdUntil = Date.now() + 2500;
+        seekTargetMs = t;
 
         if (avSeekInFlight) {
             pendingQueuedSeek = { targetMs: t, autoPlay: autoPlay, keepHidden: stayHidden };
             if (wantPlay) pendingSeekAction = 'play';
             else if (wantPause) pendingSeekAction = 'pause';
             pendingSeekKeepHidden = stayHidden;
-            positionMs = t;
             if (!stayHidden) showOsd(true);
             else if (isOsdVisible()) updateTimelineAndDeltas();
             return;
@@ -3007,7 +3035,6 @@
         var prevPos = positionMs;
         var seekFile = currentFile;
         var seekDuration = durationMs;
-        positionMs = t;
         clearSubtitleBox();
         var gen = playerGeneration;
         var seq = ++playerSeekSeq;
@@ -3024,13 +3051,16 @@
             if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
             if (seq === playerSeekSeq) avSeekInFlight = false;
             var active = gen === playerGeneration && seq === playerSeekSeq && mode === 'player';
-            if (!ok && active) {
+            if (active) seekTargetMs = null;
+            if (active && ok) {
+                positionMs = t;
+            } else if (active) {
                 var realPos = attempt(function () { return Number(p.getCurrentTime()); });
                 positionMs = (typeof realPos === 'number' && !isNaN(realPos) && realPos >= 0) ? realPos : prevPos;
             }
             if (!ok && diagLogEnabled) {
                 var context = active ? 'real=' + formatTimeHMS(positionMs) + ' ' + playContextStr() :
-                    'superseded duration=' + formatTimeHMS(seekDuration) + ' file="' + seekFile.name + '"';
+                    'superseded duration=' + formatTimeHMS(seekDuration) + ' ' + diagFormat(seekFile);
                 recordDiag('SEEK_ERR', failReason + ' target=' + formatTimeHMS(t) + ' prev=' + formatTimeHMS(prevPos) + ' ' + context, true);
             }
             if (flushDeferredAvLifecycle()) return;
@@ -3071,7 +3101,7 @@
         }
     }
 
-    function seekBy(deltaMs) { seekToMs(positionMs + deltaMs, true); }
+    function seekBy(deltaMs) { seekToMs(timelinePositionMs() + deltaMs, true); }
 
     /* ── Timeline Scrubbing ───────────────────────────────────────── */
     function cancelPendingScrub() {
@@ -3099,7 +3129,7 @@
 
         var base = LINE_STEPS[lineStepIdx].ms;
         var mult = scrubStreak >= 12 ? 6 : (scrubStreak >= 5 ? 3 : 1);
-        if (!scrubbing) { scrubbing = true; scrubTargetMs = positionMs; }
+        if (!scrubbing) { scrubbing = true; scrubTargetMs = timelinePositionMs(); }
         scrubTargetMs += dir * base * mult;
         if (scrubTargetMs < 0) scrubTargetMs = 0;
         if (scrubTargetMs > durationMs - 2000) scrubTargetMs = Math.max(0, durationMs - 2000);
@@ -3157,7 +3187,7 @@
             if (wasPaused) attempt(function () { p.play(); });
             p.setSelectTrack('AUDIO', track.index);
             audioIdx = nextIdx;
-            recordDiag('AUDIO', 'track=' + (audioIdx + 1) + '/' + audioTracks.length + ' (' + track.label + ') ' + playContextStr(), false);
+            recordDiag('AUDIO', 'track=' + (audioIdx + 1) + '/' + audioTracks.length + ' ' + playContextStr(), false);
             showToast(tr('audioPrefix') + (audioIdx + 1) + '/' + audioTracks.length + ' (' + track.label + ')');
         } catch (e) {
             recordDiag('AUDIO_ERR', 'setSelectTrack idx=' + track.index + ' err=' + errText(e) + ' ' + playContextStr(), true);
@@ -3186,7 +3216,7 @@
                 attempt(function () { p.setSilentSubtitle(false); });
                 subIdx = nextIdx;
                 clearSubtitleBox();
-                recordDiag('SUB', 'track=' + (subIdx + 1) + '/' + subTracks.length + ' (' + track.label + ') ' + playContextStr(), false);
+                recordDiag('SUB', 'track=' + (subIdx + 1) + '/' + subTracks.length + ' ' + playContextStr(), false);
                 showToast(tr('subsPrefix') + (subIdx + 1) + '/' + subTracks.length + ' (' + track.label + ')');
             } catch (e) {
                 recordDiag('SUB_ERR', 'setSelectTrack idx=' + track.index + ' err=' + errText(e) + ' ' + playContextStr(), true);
@@ -3214,7 +3244,7 @@
     function nearestSegmentIndex() {
         var segs = getSegmentTimestamps();
         if (!segs.length) return 0;
-        var cur = scrubbing ? scrubTargetMs : positionMs;
+        var cur = scrubbing ? scrubTargetMs : timelinePositionMs();
         var best = 0, bestDiff = Math.abs(segs[0] - cur);
         for (var i = 1; i < segs.length; i++) {
             var d = Math.abs(segs[i] - cur);
@@ -3235,7 +3265,7 @@
     }
 
     function updateTimelineAndDeltas() {
-        var shownMs = scrubbing ? scrubTargetMs : positionMs;
+        var shownMs = scrubbing ? scrubTargetMs : timelinePositionMs();
         el.timeCurrent.textContent = formatTimeHMS(shownMs);
         el.timeTotal.textContent = formatTimeHMS(durationMs);
         var pct = durationMs > 0 ? Math.min(100, Math.max(0, (shownMs / durationMs) * 100)) : 0;
@@ -3245,7 +3275,7 @@
         if (scrubbing) {
             var clampedPct = Math.min(94, Math.max(6, pct));
             el.scrubBubble.style.left = clampedPct.toFixed(2) + '%';
-            el.scrubBubble.textContent = formatTimeHMS(scrubTargetMs) + ' (' + formatDelta(scrubTargetMs - positionMs) + ')';
+            el.scrubBubble.textContent = formatTimeHMS(scrubTargetMs) + ' (' + formatDelta(scrubTargetMs - timelinePositionMs()) + ')';
         }
 
         var segs = getSegmentTimestamps();
@@ -3271,7 +3301,7 @@
         while (el.segmentsRow.firstChild) el.segmentsRow.removeChild(el.segmentsRow.firstChild);
         var segs = getSegmentTimestamps();
         if (!segs.length) return;
-        var shownMs = scrubbing ? scrubTargetMs : positionMs;
+        var shownMs = scrubbing ? scrubTargetMs : timelinePositionMs();
         for (var i = 0; i < segs.length; i++) {
             var tile = document.createElement('div');
             var cls = 'seg-tile';
@@ -3804,12 +3834,13 @@
         }, false);
 
         loadDiagLogEntries();
+        if (!diagLogEnabled && diagLogDirty) flushDiagLog(false);
         if (diagLogEnabled) {
             recordDiag('APP', 'start v' + APP_VERSION + ' fs=' + (probe.hasFilesystem ? 1 : 0) + ' content=' + (probe.hasContent ? 1 : 0) + ' avplay=' + (probe.hasAvplay ? 1 : 0), true);
         }
 
         window.onerror = function (message, source, lineno, colno, error) {
-            var loc = (source ? String(source).replace(/^.*\//, '') : '?') + ':' + (lineno || 0) + ':' + (colno || 0);
+            var loc = 'line ' + (lineno || 0) + ':' + (colno || 0);
             var detail = error ? errText(error) : errText(message);
             recordDiag('JS_ERR', detail + ' @ ' + loc + ' mode=' + mode, true);
         };
