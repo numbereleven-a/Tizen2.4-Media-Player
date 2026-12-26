@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    var APP_VERSION = '0.9.7';
+    var APP_VERSION = '1.0';
 
     var KEY = {
         LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -601,6 +601,7 @@
     var lastScrubKeyTime = 0;
     var lastScrubDir = 0;
     var playerSeekSeq = 0;
+    var lastClearedSeekSeq = 0;
     var avSeekInFlight = false;
     var pendingAvClose = false;
     var pendingAvOpenGen = 0;
@@ -682,9 +683,11 @@
                 var previous = [];
                 for (var i = 0; i < parsed.length; i++) {
                     if (typeof parsed[i] !== 'string') continue;
-                    // Older logs included quoted paths and unfiltered error details.
+                    // Legacy exceptions can repeat a filename before the quoted
+                    // field, including in lines partially redacted by 0.9.7.
                     var line = parsed[i].replace(/ (?:file|path|dir|reason)=".*$/, ' [redacted]');
-                    if (/\[\w+_(?:ERR|WARN)\].*(?:file:|[\\/][^\s/]+[\\/])/i.test(line)) {
+                    if (/\[\w+_(?:ERR|WARN)\]/.test(line) &&
+                            /\[redacted\]|Error: |file:|[\\/][^\s/]+[\\/]|\.[a-z0-9]{1,5}\b/i.test(line)) {
                         line = line.replace(/\] .*/, '] [redacted]');
                     }
                     if (line !== parsed[i]) diagLogDirty = true;
@@ -774,6 +777,7 @@
         } catch (e) {
             return diagStorageError(e);
         }
+        lastClearedSeekSeq = playerSeekSeq;
         if (diagLogFlushTimer) { clearTimeout(diagLogFlushTimer); diagLogFlushTimer = null; }
         diagLogEntries = [];
         diagLogLoaded = true;
@@ -972,14 +976,18 @@
 
     function loadResumeMap() {
         if (resumeMapCache) return resumeMapCache;
+        var raw;
         try {
-            var raw = localStorage.getItem(RESUME_KEY);
-            var parsed = raw === null ? {} : JSON.parse(raw);
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-            resumeMapCache = parsed;
+            raw = localStorage.getItem(RESUME_KEY);
         } catch (e) {
-            return null;
+            return null; // Retry a failed read before allowing any writes.
         }
+        var parsed = raw === null ? {} : attempt(function () { return JSON.parse(raw); });
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            parsed = {};
+            recordDiag('RESUME_WARN', 'Invalid resume history format', false);
+        }
+        resumeMapCache = parsed;
         return resumeMapCache;
     }
 
@@ -1026,49 +1034,59 @@
         return parts.join('_');
     }
 
-    function resumeKey(item) {
-        if (!item || !item.uri) return '';
+    function resumeKeys(item, map) {
         var s = normUri(item.uri);
         var rel = s.replace(/^(?:file:\/\/)?\/opt\/(?:storage\/usb\/[^\/]+|media\/USBDrive[^\/]*)/i, '');
-        if (rel !== s) {
-            var fp = fileFingerprint(item);
-            return fp ? ('usb:' + rel + '|' + fp) : s;
-        }
-        return s;
-    }
+        if (rel === s) return [s];
+        var prefix = 'usb:' + rel + '|';
+        var fp = fileFingerprint(item);
+        var keys = [fp ? prefix + fp : s];
 
-    function clearResumeEntry(item) {
-        if (!item || !item.uri) return;
-        var key = resumeKey(item);
-        var legacyKey = normUri(item.uri);
-        try {
-            var map = loadResumeMap();
-            if (!map) return;
-            var changed = false;
-            if (key && map[key] !== undefined) { delete map[key]; changed = true; }
-            if (legacyKey && map[legacyKey] !== undefined) { delete map[legacyKey]; changed = true; }
-            if (changed) localStorage.setItem(RESUME_KEY, JSON.stringify(map));
-        } catch (e) {}
+        // Content may supply either the size or the mtime missing from the
+        // filesystem. Match older, partial keys only for an unambiguous file.
+        var fsFp = item.fsFingerprint === undefined ? fp : item.fsFingerprint;
+        if (item.fromFs && /^(s-?\d+|m\d+)$/.test(fsFp)) {
+            var matches = Object.keys(map).filter(function (key) {
+                if (key.indexOf(prefix) !== 0) return false;
+                var parts = /^(s-?\d+)_(m\d+)$/.exec(key.slice(prefix.length));
+                return parts && (parts[1] === fsFp || parts[2] === fsFp);
+            });
+            if (fsFp === fp) {
+                if (matches.length === 1) keys.unshift(matches[0]);
+            } else if (!matches.length || (matches.length === 1 && matches[0] === keys[0])) {
+                keys.push(prefix + fsFp);
+            }
+        } else if (item.fsFingerprint === '' && fp) {
+            // With neither attribute available offline, only the URI is stable.
+            keys.unshift(s);
+            // 0.9.6 could omit the Content size but still use its date or duration.
+            var oldFp = fileFingerprint({ modified: item.modified, durationMs: item.durationMs });
+            if (oldFp && oldFp !== fp) keys.push(prefix + oldFp);
+        }
+        if (keys[0] !== s) keys.push(s);
+        return keys;
     }
 
     function saveResume(item, ms, dur) {
         if (!item || !item.uri) return;
-        if (ms <= 0) { clearResumeEntry(item); return; }
-        if (dur < 30000) return;
-        var key = resumeKey(item);
-        if (!key) return;
-        try {
-            var map = loadResumeMap();
-            if (!map) return;
-            var legacyKey = normUri(item.uri);
-            if (legacyKey !== key) delete map[legacyKey];
-            if (ms > 5000 && ms < dur - 15000) {
-                map[key] = { pos: Math.floor(ms), dur: Math.floor(dur), at: Date.now() };
-                pruneResumeMap(map);
-            } else {
-                delete map[key];
+        if (ms > 0 && dur < 30000) return;
+        var map = loadResumeMap();
+        if (!map) return;
+        var keys = resumeKeys(item, map);
+        var changed = false;
+        for (var i = 0; i < keys.length; i++) {
+            if (map[keys[i]] !== undefined) {
+                delete map[keys[i]];
+                changed = true;
             }
-            localStorage.setItem(RESUME_KEY, JSON.stringify(map));
+        }
+        if (ms > 5000 && ms < dur - 15000) {
+            map[keys[0]] = { pos: Math.floor(ms), dur: Math.floor(dur), at: Date.now() };
+            pruneResumeMap(map);
+            changed = true;
+        }
+        try {
+            if (changed) localStorage.setItem(RESUME_KEY, JSON.stringify(map));
         } catch (e) {}
     }
 
@@ -1076,9 +1094,12 @@
         if (!item || !item.uri) return null;
         var map = loadResumeMap();
         if (!map) return null;
-        var key = resumeKey(item);
-        var legacyKey = normUri(item.uri);
-        var v = (key && map[key]) || (legacyKey !== key ? map[legacyKey] : null);
+        var keys = resumeKeys(item, map);
+        var v = null;
+        for (var i = 0; i < keys.length; i++) {
+            var entry = map[keys[i]];
+            if (entry && (!v || (entry.at || 0) > (v.at || 0))) v = entry;
+        }
         if (!v) return null;
         return (typeof v === 'number') ? { pos: v, dur: 0 } : v;
     }
@@ -1431,7 +1452,7 @@
             if (settled) return;
             settled = true;
             if (seq === playerSeekSeq) avSeekInFlight = false;
-            recordDiag('SEEK_WARN', 'seekBeforePlay timeout target=' + formatTimeHMS(target) + ' ' + diagFormat(item), true);
+            if (seq > lastClearedSeekSeq) recordDiag('SEEK_WARN', 'seekBeforePlay timeout target=' + formatTimeHMS(target) + ' ' + diagFormat(item), true);
             if (flushDeferredAvLifecycle()) return;
             done(false);
         }, 3000);
@@ -1447,7 +1468,7 @@
         try {
             p.seekTo(target, function () { finish(true); }, function (err) {
                 if (settled) return;
-                recordDiag('SEEK_WARN', 'seekBeforePlay fail target=' + formatTimeHMS(target) + ' ' + diagFormat(item) + ' err=' + errText(err), true);
+                if (seq > lastClearedSeekSeq) recordDiag('SEEK_WARN', 'seekBeforePlay fail target=' + formatTimeHMS(target) + ' ' + diagFormat(item) + ' err=' + errText(err), true);
                 finish(false);
             });
         } catch (e) {
@@ -1471,6 +1492,13 @@
         closePreviewAvNow();
 
         var gotFirst = false;
+        function failPreview(status, detail) {
+            if (myGen !== previewGen) return;
+            stopPreview();
+            probe.previewStatus = status;
+            recordDiag('PREVIEW_ERR', detail + ' ' + diagFormat(item), false);
+            if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
+        }
         try {
             avPreviewActive = true;
             p.open(item.uri);
@@ -1510,14 +1538,10 @@
                 },
                 onstreamcompleted: function () {
                     if (myGen !== previewGen || document.hidden || mode !== 'browser') return;
-                    if (gotFirst && previewMode === 'live') startHardwarePreview(item, rect, myGen);
+                    if (gotFirst && previewMode === 'live') startHardwarePreview(item, rect, ++previewGen);
                 },
                 onerror: function (err) {
-                    if (myGen !== previewGen) return;
-                    stopPreview();
-                    probe.previewStatus = 'error';
-                    recordDiag('PREVIEW_ERR', 'avplay onerror=' + errText(err) + ' ' + diagFormat(item), false);
-                    if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
+                    failPreview('error', 'avplay onerror=' + errText(err));
                 }
             });
 
@@ -1528,7 +1552,12 @@
                     if (myGen !== previewGen || document.hidden || mode !== 'browser') return;
                     // On Tizen 2.4 AVPlay, play() MUST be called before setSpeed(2); calling setSpeed(2) in READY freezes MKV playback.
                     // Trick-play speed 2x also mutes audio automatically, which is intentional in both 'live' and 'frame' warm-up.
-                    attempt(function () { p.play(); });
+                    try {
+                        p.play();
+                    } catch (playErr) {
+                        failPreview('error', 'play throw=' + errText(playErr));
+                        return;
+                    }
                     attempt(function () { p.setSpeed(2); });
                     if (!isGridView()) {
                         var tracks = attempt(function () { return p.getTotalTrackInfo(); }) || [];
@@ -1547,16 +1576,10 @@
                 if (target > 1000 && dur > 0 && target < dur - 5000) seekBeforePlay(p, target, item, playPreview);
                 else playPreview();
             }, function (prepErr) {
-                if (myGen !== previewGen) return;
-                probe.previewStatus = 'prep-error';
-                recordDiag('PREVIEW_ERR', 'prepare fail=' + errText(prepErr) + ' ' + diagFormat(item), false);
-                closePreviewAvNow();
-                if (!isGridView()) el.previewPlaceholder.innerHTML = SVG.videoLg + '<div style="margin-top:12px;">' + tr('previewUnavailable') + '</div>';
+                failPreview('prep-error', 'prepare fail=' + errText(prepErr));
             });
         } catch (e) {
-            probe.previewStatus = 'threw';
-            recordDiag('PREVIEW_ERR', 'open throw=' + errText(e) + ' ' + diagFormat(item), false);
-            closePreviewAvNow();
+            failPreview('threw', 'open throw=' + errText(e));
         }
     }
 
@@ -1778,20 +1801,24 @@
                 byName[key] = entry;
                 allFiles.push(entry);
             } else {
-                // Merge richer metadata: prefer filesystem exact size (<2GB), URI and mtime; content duration/resolution
+                // Preserve the original filesystem fingerprint before filling metadata gaps.
+                var fs = entry.fromFs ? entry : prev;
+                if (fs.fromFs && (!fs.size || !fs.modified) && prev.fsFingerprint === undefined) {
+                    prev.fsFingerprint = fileFingerprint(fs);
+                }
                 if (entry.fromFs) {
                     prev.fromFs = true;
                     prev.isLargeFile = false;
                     if (entry.size > 0) prev.size = entry.size;
                     if (entry.uri) prev.uri = entry.uri;
                     if (entry.modified) prev.modified = entry.modified;
-                } else if (!prev.size && entry.size) {
+                } else if (prev.size <= 0 && entry.size) {
                     prev.size = entry.size;
                 }
                 if (entry.durationMs && !prev.durationMs) prev.durationMs = entry.durationMs;
                 if (entry.width && !prev.width) { prev.width = entry.width; prev.height = entry.height; }
                 if (entry.modified && !prev.modified) prev.modified = entry.modified;
-                if (entry.fullPath && !prev.fullPath) prev.fullPath = entry.fullPath;
+                if (entry.fullPath && (entry.fromFs || !prev.fullPath)) prev.fullPath = entry.fullPath;
             }
         }
 
@@ -2611,7 +2638,7 @@
         var skipResume = !!(opts && opts.skipResume);
         var startToast = (opts && opts.startToast) || '';
         if (skipResume) {
-            if (item && item.kind === 'video') clearResumeEntry(item);
+            if (item && item.kind === 'video') saveResume(item, 0, 0);
         } else if (currentFile && currentFile.kind === 'video' && positionMs > 0) {
             saveResume(currentFile, positionMs, durationMs);
         }
@@ -3011,7 +3038,6 @@
     function seekToMs(targetMs, autoPlay, keepHidden) {
         var p = av();
         if (!p || playerState === 'opening') return;
-        cancelPendingScrub();
         var t = targetMs;
         if (t < 0) t = 0;
         if (durationMs > 0 && t > durationMs - 2000) t = Math.max(0, durationMs - 2000);
@@ -3058,7 +3084,7 @@
                 var realPos = attempt(function () { return Number(p.getCurrentTime()); });
                 positionMs = (typeof realPos === 'number' && !isNaN(realPos) && realPos >= 0) ? realPos : prevPos;
             }
-            if (!ok && diagLogEnabled) {
+            if (!ok && diagLogEnabled && seq > lastClearedSeekSeq) {
                 var context = active ? 'real=' + formatTimeHMS(positionMs) + ' ' + playContextStr() :
                     'superseded duration=' + formatTimeHMS(seekDuration) + ' ' + diagFormat(seekFile);
                 recordDiag('SEEK_ERR', failReason + ' target=' + formatTimeHMS(t) + ' prev=' + formatTimeHMS(prevPos) + ' ' + context, true);
@@ -3101,7 +3127,11 @@
         }
     }
 
-    function seekBy(deltaMs) { seekToMs(timelinePositionMs() + deltaMs, true); }
+    function seekBy(deltaMs) {
+        // Only a new button press supersedes a scrub, not an older queued seek.
+        cancelPendingScrub();
+        seekToMs(timelinePositionMs() + deltaMs, true);
+    }
 
     /* ── Timeline Scrubbing ───────────────────────────────────────── */
     function cancelPendingScrub() {
